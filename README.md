@@ -60,6 +60,11 @@ It is a separate deployment from `legacy-lego-compiler` on purpose. SDCC is
 GPL-2.0-or-later; that repository's story is MIT plus MPL/BSD, and there is no
 reason to entangle the two.
 
+The [ACK language coordination plan](docs/ACK-LANGUAGE-PLAN.md) records the
+separate retro-language work in Brickwright's existing compiler service and the
+ACK fork. The GCC, SDCC and cc65 routes here retain their roles, including the
+existing SDCC `z80-cpm` C target. ACK hosting here remains a later evaluation.
+
 ---
 
 ## The shape of it
