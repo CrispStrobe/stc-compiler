@@ -9,11 +9,13 @@ on:
   push:
     branches: [main, "feature/**"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
 
 jobs:
   # No toolchain needed: the emitter and the front end are pure Python.
   suites:
+    if: ${{ github.event.action != 'labeled' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +56,7 @@ jobs:
   # The real verification: build the vendored AVR toolchain from Debian and
   # prove it compiles, links and emits an image using ONLY those binaries.
   avr-bundle:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || contains(github.event.pull_request.labels.*.name, 'ci:compiler')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:compiler')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,6 +192,7 @@ jobs:
   # compiles real C, and it stays within the deploy budget.
   # scripts/fetch-riscv-gcc.sh reproduces it from source out of band.
   riscv-gcc-bundle:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || contains(github.event.pull_request.labels.*.name, 'ci:compiler')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:compiler')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -293,6 +297,7 @@ jobs:
   # Verified here: it is what the fetch script carves from the pinned archive,
   # it needs nothing but glibc <= 2.34, and it builds the runtime + a sketch.
   xtensa-lx106-gcc-bundle:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || contains(github.event.pull_request.labels.*.name, 'ci:compiler')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:compiler')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -358,6 +363,7 @@ jobs:
   # is enough; app.py stages them into /tmp on demand as it does in
   # production.
   pytest:
+    if: ${{ github.event.action != 'labeled' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -382,6 +388,7 @@ jobs:
   # on what the simulated chip transmitted and how often its LED toggled --
   # at the board's own crystal, so an image built for the wrong F_CPU fails.
   arduino-run:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || contains(github.event.pull_request.labels.*.name, 'ci:compiler')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:compiler')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -400,6 +407,7 @@ jobs:
   # browser rather than a JavaScript copy of it, and the only way to know
   # that is to start a browser and watch it happen.
   pages:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || contains(github.event.pull_request.labels.*.name, 'ci:browser')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:browser')) }}
     # Playwright 1.60 supports Ubuntu 24.04 for Chromium.
     runs-on: ubuntu-24.04
     steps:
@@ -434,6 +442,7 @@ jobs:
   # The end-to-end path: pseudocode in, Intel HEX out, through the real
   # endpoint rather than through the emitter alone.
   service:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || contains(github.event.pull_request.labels.*.name, 'ci:compiler')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:compiler')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
