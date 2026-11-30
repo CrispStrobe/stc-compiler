@@ -20,7 +20,7 @@ import tempfile
 
 REPOSITORY = "https://github.com/CrispStrobe/cowgol.git"
 # Updated only after the corresponding fork checkpoint is published.
-PINNED_COMMIT = "89b13e71030f929b40f82018a19b5b3386650342"
+PINNED_COMMIT = "79fae512b5c81133bad9243e3e72d100e1135bbf"
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("cowgol-cgen", "z80-cpm", "i8080-cpm", "dos", "riscv32", "eater6502", "atmega328p", "arduino-nano", "atmega168p")
 NATIVE = {"z80-cpm": ("cpmz", "z80", "ncpmz"),
