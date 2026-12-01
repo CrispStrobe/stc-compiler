@@ -101,6 +101,12 @@ def bundle_status():
             "debug": debuginfo_script() is not None}
 
 
+def provenance():
+    """Where the bundle that compiled an image came from."""
+    status = bundle_status()
+    return {"source": status["source"], "revision": status["revision"]}
+
+
 def _staged():
     """The bundle, copied to /tmp with the executable bits restored (the
     deployment directory may be read-only and drop them)."""
@@ -241,7 +247,8 @@ def build_ack(req):
     else:
         data = text.encode()
         name = f"{stem}.{'ihx' if req.format == 'ihx' else 'hex'}"
-    return {"success": True, "toolchain": "ack", "platform": plat, "language": lang,
+    return {"success": True, "toolchain": "ack", "provenance": provenance(),
+            "platform": plat, "language": lang,
             "filename": name, "base64": base64.b64encode(data).decode(),
             "bytes": len(data), "size": {"code": size, "flash": flash},
             "errors": errors, "log": log, **_keil_fields(keil),
