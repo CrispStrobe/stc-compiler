@@ -27,6 +27,7 @@ import riscv_cc
 import stc_disasm
 import arduino_build
 import bundle_xz
+import ack_build
 import cowgol_build
 import esp8266_image
 import stc_pseudocode
@@ -771,6 +772,10 @@ class CompileReq(BaseModel):
     # address in it would be off, and a breakpoint would land somewhere
     # arbitrary. Ask for both together, or neither.
     symbols: bool = False
+    # "sdcc" (the default) or "ack": the Amsterdam Compiler Kit as a second
+    # 8051 toolchain, for C, Pascal, Modula-2 and BASIC on the same parts
+    # (ack_build.py). Only where an ACK bundle is deployed.
+    toolchain: str = "sdcc"
 
 
 _DEFINES_F_CPU = re.compile(r"^[ \t]*#[ \t]*define[ \t]+F_CPU\b", re.M)
@@ -1896,6 +1901,12 @@ def build(req: CompileReq) -> dict:
     refusal = reject_escaping_includes(req.code) or reject_path_options(req.options)
     if refusal:
         return refusal
+
+    if req.toolchain.lower() == "ack":
+        return ack_build.build_ack(req)
+    if req.toolchain.lower() != "sdcc":
+        return {"success": False, "stage": "toolchain",
+                "error": f"unknown toolchain {req.toolchain!r}: sdcc (default) or ack"}
 
     stem = "main"
     generated_c = None
@@ -3077,6 +3088,7 @@ async def health():
         "riscv_gcc": riscv_gcc_version.strip().splitlines()[0] if riscv_gcc_version else None,
         "riscv_wasm": "shecc (wasm)" if riscv_wasm_ok else None,
         "cowgol": cowgol_build.bundle_status(),
+        "ack": ack_build.bundle_status(),
         "targets": {name: cfg["description"] for name, cfg in TARGETS.items()},
         "avr_targets": ({name: cfg["description"] for name, cfg in AVR_TARGETS.items()}
                         if avr_bin else {}),

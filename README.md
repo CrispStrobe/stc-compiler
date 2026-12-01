@@ -65,6 +65,20 @@ separate retro-language work in Brickwright's existing compiler service and the
 ACK fork. The GCC, SDCC and cc65 routes here retain their roles, including the
 existing SDCC `z80-cpm` C target. ACK hosting here remains a later evaluation.
 
+## Related repositories
+
+Together these repositories make up BrickWright's STC / 8051 side:
+
+| Repository | Licence | Role |
+| --- | --- | --- |
+| **stc-compiler** (this repository) | MIT (wrapper) | Compile service and browser page: C, Keil C51 and block pseudocode to Intel HEX via SDCC (plus other toolchains); in-browser flashers. |
+| [stc12c5a60s2-lab](https://github.com/CrispStrobe/stc12c5a60s2-lab) | MIT | Bench work on real chips: pinouts, wiring, flashing without Windows tools, and the record of what is verified on hardware. |
+| [sdcc-wasm](https://github.com/CrispStrobe/sdcc-wasm) | GPL-2.0-or-later | SDCC 4.5.0 (mcs51) as WebAssembly, distributed separately so non-GPL apps can fetch it on demand. |
+| [emu8051-stc](https://github.com/CrispStrobe/emu8051-stc) | MIT | Bundleable 8051 emulator with STC12/STC15/STC89 models, a debug interface and a WASM build; also hosts the workflow that builds sdcc-wasm. |
+| [ucsim-stc](https://github.com/CrispStrobe/ucsim-stc) | GPL-2.0-or-later | Fork of SDCC's ucsim simulator with STC processor models; the reference simulator emu8051-stc is checked against. |
+| [ack](https://github.com/CrispStrobe/ack) | BSD-style (ACK) | Fork of the Amsterdam Compiler Kit: Pascal, Modula-2, BASIC and ANSI C for the Z80 bench and, in progress, the 8051 (doc/I51-PLAN.md). |
+
+
 ---
 
 ## The shape of it
@@ -104,9 +118,22 @@ silicon.
   "options": ["--opt-code-size"], // raw compiler flags
   "format":  "hex",            // hex | ihx | bin; Cowgol also uses c or elf
   "disassemble": false,        // also return an 8051 listing
-  "symbols":     false         // also return a debug symbol table (see below)
+  "symbols":     false,        // also return a debug symbol table (see below)
+  "toolchain":   "sdcc"        // sdcc (default) | ack -- see "The ACK toolchain"
 }
 ```
+
+**The ACK toolchain** (`"toolchain": "ack"`, [`ack_build.py`](ack_build.py)): the
+Amsterdam Compiler Kit ([CrispStrobe/ack](https://github.com/CrispStrobe/ack)) as
+a second 8051 compiler for the same parts, with `language` `c`, `pascal`,
+`modula2` or `basic`. Targets map to ACK platforms (`stc12c5a60s2`/`stc12c5a16s2`
+→ stc12, `stc15f2k60s2` → stc15, `stc15w408as` → stc15w, `stc89c52rc`/`stc89c52`
+→ stc89, `mcs51` → mcs51); the response has the shape below plus
+`"toolchain": "ack"`, `"platform"` and `"size": {code, flash}`. No `options`;
+`defines` and `fosc` pass through as `-D`. It needs the `vendor/ack` bundle
+(`scripts/build-ack-bundle.sh`, not committed): without it the request is
+refused with `"stage": "toolchain"`, and `GET /health` reports
+`"ack": {"available": false}`.
 
 Success:
 

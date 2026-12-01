@@ -27,3 +27,4 @@ package-lock.json
 
 # Rebuilt from the exact Cowgol fork pin; manifest and CI retain provenance.
 vendor/cowgol/
+vendor/ack/
