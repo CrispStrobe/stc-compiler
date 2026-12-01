@@ -29,6 +29,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import keil2ack
+
 ROOT = Path(__file__).resolve().parent
 TIMEOUT = 25
 MAX_SOURCE_BYTES = 1_000_000
@@ -44,7 +46,8 @@ TARGETS = {
     "mcs51": ("mcs51", 65536, "generic 8052 with 32 KB of external RAM (plat mcs51)"),
 }
 # language -> source file extension (ACK picks the front end by it)
-LANGUAGES = {"c": "c", "pascal": "p", "modula2": "mod", "modula-2": "mod", "basic": "bas"}
+LANGUAGES = {"c": "c", "pascal": "p", "modula2": "mod", "modula-2": "mod", "basic": "bas",
+             "keil": "c", "c51": "c"}   # Keil C51: translated by keil2ack.py first
 DEFINE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DEFINE_VALUE = re.compile(r"[A-Za-z0-9_.+-]*")
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]*)"', re.M)
@@ -66,7 +69,7 @@ def bundle_status():
                        if (p / "be").exists()) if (root / "lib/ack").exists() else []
     return {"available": ack.exists(), "source": manifest.get("source_repository"),
             "revision": manifest.get("revision"), "platforms": platforms,
-            "targets": sorted(TARGETS), "languages": sorted(set(LANGUAGES))}
+            "targets": sorted(TARGETS), "languages": sorted(LANGUAGES)}
 
 
 def _staged():
@@ -92,7 +95,7 @@ def build_ack(req):
     lang = req.language.lower()
     if lang not in LANGUAGES:
         return {"success": False, "stage": "language", "toolchain": "ack",
-                "error": f"ACK compiles c, pascal, modula2 and basic, not {req.language!r}"}
+                "error": f"ACK compiles c, keil, pascal, modula2 and basic, not {req.language!r}"}
     if len(req.code.encode("utf-8")) > MAX_SOURCE_BYTES:
         return {"success": False, "stage": "source", "error": "source too large"}
     if req.options:
@@ -124,11 +127,15 @@ def build_ack(req):
                          "(no vendor/ack bundle; see scripts/build-ack-bundle.sh)"}
     plat, flash, _ = target
     stage = _staged()
+    code, keil = req.code, None
+    if lang in ("keil", "c51"):
+        keil = translate_keil(req.code, plat, stage)
+        code = keil.text
     stem = "main"
     src = f"{stem}.{LANGUAGES[lang]}"
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        (work / src).write_text(req.code)
+        (work / src).write_text(code)
         env = {"ACKDIR": str(stage), "PATH": "/usr/bin:/bin", "TMPDIR": str(work)}
         try:
             r = subprocess.run([str(stage / "bin/ack"), f"-m{plat}", "-O", *flags,
@@ -143,7 +150,7 @@ def build_ack(req):
         image_path = work / f"{stem}.ihx"
         if r.returncode != 0 or not image_path.exists():
             out = {"success": False, "stage": "compile", "toolchain": "ack",
-                   "errors": errors, "log": log}
+                   "errors": errors, "log": log, **_keil_fields(keil)}
             if "the limit is" in log:
                 out["error"] = "the program does not fit the part's flash"
             return out
@@ -163,7 +170,23 @@ def build_ack(req):
     return {"success": True, "toolchain": "ack", "platform": plat, "language": lang,
             "filename": name, "base64": base64.b64encode(data).decode(),
             "bytes": len(data), "size": {"code": size, "flash": flash},
-            "errors": errors, "log": log}
+            "errors": errors, "log": log, **_keil_fields(keil)}
+
+
+def translate_keil(code, plat, stage=None):
+    """Keil C51 -> ACK C for platform plat, with the bit names of the
+    bundle's own part header."""
+    header = (stage or bundle_root()) / f"share/ack/{plat}/include/{plat}.h"
+    bits = keil2ack.header_bits(header.read_text()) if header.exists() else set()
+    return keil2ack.translate(code, plat, bits)
+
+
+def _keil_fields(keil):
+    """The SDCC route's Keil fields: the translated C and what changed."""
+    if keil is None:
+        return {}
+    return {"c": keil.text, "translated": keil.changes or None,
+            "unresolved": keil.unresolved or None, "warnings": keil.warnings or None}
 
 
 def _image(text):

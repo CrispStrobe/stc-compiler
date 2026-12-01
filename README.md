@@ -125,8 +125,9 @@ silicon.
 
 **The ACK toolchain** (`"toolchain": "ack"`, [`ack_build.py`](ack_build.py)): the
 Amsterdam Compiler Kit ([CrispStrobe/ack](https://github.com/CrispStrobe/ack)) as
-a second 8051 compiler for the same parts, with `language` `c`, `pascal`,
-`modula2` or `basic`. Targets map to ACK platforms (`stc12c5a60s2`/`stc12c5a16s2`
+a second 8051 compiler for the same parts, with `language` `c`, `keil`,
+`pascal`, `modula2` or `basic` (Keil C51 is translated by
+[`keil2ack.py`](keil2ack.py) first, see [Keil C51](#keil-c51)). Targets map to ACK platforms (`stc12c5a60s2`/`stc12c5a16s2`
 → stc12, `stc15f2k60s2` → stc15, `stc15w408as` → stc15w, `stc89c52rc`/`stc89c52`
 → stc89, `mcs51` → mcs51); the response has the shape below plus
 `"toolchain": "ack"`, `"platform"` and `"size": {code, flash}`. No `options`;
@@ -283,7 +284,8 @@ over 349 images.**
 
 ### `POST /translate` · `POST /translate-project`
 
-Keil C51 in, SDCC-dialect C out. See [Keil C51](#keil-c51) below.
+Keil C51 in, SDCC-dialect C out; with `"toolchain": "ack"`, C for ACK's
+part headers for the request's `target`. See [Keil C51](#keil-c51) below.
 
 `/translate-project` takes a whole project — `{"files": {"path": "content"}}` —
 and owns the project-wide fixes a single file cannot: ISR prototype injection,
@@ -1002,6 +1004,31 @@ image via `/translate-project`. Remaining failures are broken sources and
 constructs that need a typed front end.
 
 ---
+
+
+### Keil C51 with ACK (`"toolchain": "ack"`)
+
+[`keil2ack.py`](keil2ack.py) is the second translator mode. ACK C has no
+8051 extensions; its part headers (generated from the datasheets) name an
+SFR as a volatile byte the backend turns into a direct `MOV`, and a bit as a
+`NAME_SFR`/`NAME_BIT` pair. So:
+
+| Keil | ACK |
+|---|---|
+| `sfr P4 = 0xC0;` | `#define P4 SFR_AT(0xC0)` |
+| `sbit LED = P1^0;` | `#define LED_SFR P1` / `#define LED_BIT 0` |
+| `LED = x;` `LED ^= 1;` `if (LED)` | `K2A_PUT(LED, x);` … `if (K2A_GET(LED))` |
+| `bit flag;` | `unsigned char flag;` |
+| `xdata` `idata` `pdata` `bdata` `data` | dropped (ACK places the data) |
+| `code` | `const` |
+| `void t(void) interrupt 1` | `t`, plus `void isr_timer0(void) { t(); }` (vector names per platform) |
+| `xdata T x _at_ 0x8000;` | `#define x (*(volatile T*)(0x8000))` |
+| `<intrins.h>` | `_nop_`, `_crol_` … `_testbit_` as macros |
+| `<reg52.h>`, `<STC12C5A60S2.H>` … | the target's ACK header, plus `P13`-style pin names |
+
+Nothing comes from Keil's or SDCC's headers. On a benchmark of 597 Keil
+source files from public STC projects (compiled to objects with each
+project's own headers), the SDCC route compiles 90% and the ACK route 83%.
 
 ## Debug artifacts
 
