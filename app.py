@@ -2431,6 +2431,15 @@ async def translate_keil(req: CompileReq):
     refusal = too_large(req.code)
     if refusal:
         return refusal
+    if req.toolchain.lower() == "ack":   # ACK's dialect, for the request's target
+        target = ack_build.TARGETS.get(req.target.lower())
+        if target is None:
+            return {"success": False, "stage": "target", "toolchain": "ack",
+                    "error": f"ACK has no target {req.target!r}"}
+        result = ack_build.translate_keil(req.code, target[0])
+        return {"success": True, "toolchain": "ack", "c": result.text,
+                "translated": result.changes, "unresolved": result.unresolved,
+                "warnings": result.warnings}
     stage_toolchain()
     result = keil2sdcc.translate(req.code)
     return {"success": True, "c": result.text, "translated": result.changes,
