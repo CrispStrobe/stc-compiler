@@ -45,6 +45,14 @@ Usage:
     python3 stc_symtab.py --cdb build/main.cdb --source build/main.c \\
         --fosc 11059200 --device stc12c5a60s2 -o symbols.json
 
+or, for an ACK build (`ack -Gline -NL`, then CrispStrobe/ack's
+scripts/i51-debuginfo.py --map debug.json):
+
+    python3 stc_symtab.py --ack-map debug.json --source main.c ...
+
+ACK keeps C globals in external RAM, so on that route every `space` is
+`xram` rather than `iram`.
+
 The `.cdb` must be the LINKED one (sdcc --debug leaves it beside the .ihx);
 the compile-only `.cdb` has the symbols but not the addresses.
 """
@@ -144,6 +152,11 @@ class Cdb:
         if m:
             self.addrs.setdefault(m.group(1), int(m.group(2), 16))
 
+    debug_flag = "--debug"
+
+    def line_addr(self, source_name, lineno, func_addr=None):
+        return self.lines.get((source_name, lineno))
+
     def location(self, name: str, size: int) -> dict:
         if name not in self.addrs:
             raise SymbolTableError(
@@ -160,6 +173,68 @@ class Cdb:
                 f"so a wrong space is undetectable downstream."
             )
         return {"space": CDB_SPACE[letter], "addr": self.addrs[name], "size": size}
+
+
+class AckMap:
+    """The same three lookups out of ACK's address map (i51-debuginfo.py
+    --map): {"source", "lines": [{addr, file, line}], "code": {_name: addr},
+    "data": {_name: {space, addr}}}.
+
+    ACK's C names carry a leading underscore, and ACK keeps C globals in
+    external RAM, so every data location here is `xram` -- the map says so
+    per symbol, and anything else is refused rather than passed on.
+
+    Line labels (`-Gline`) mark where the code of a source line begins, and a
+    `case N:` line has no code of its own: the case label IS the address of
+    the next line that has code. So a line without a label resolves to the
+    first labelled line after it, but only within the same function body
+    (at or above `func_addr`, below the next function).
+    """
+
+    debug_flag = "-Gline -NL"
+    SPACES = {"xram", "iram", "code"}
+
+    def __init__(self, debug_map: dict):
+        if debug_map.get("format") != "ack-i51":
+            raise SymbolTableError(
+                f"not an ACK i51 address map (format {debug_map.get('format')!r})")
+        self.module = debug_map.get("source")
+        self.addrs: dict[str, int] = {}
+        self.spaces: dict[str, str] = {}
+        for raw, addr in (debug_map.get("code") or {}).items():
+            self.addrs[raw[1:] if raw.startswith("_") else raw] = addr
+            self.spaces[raw[1:] if raw.startswith("_") else raw] = "code"
+        for raw, loc in (debug_map.get("data") or {}).items():
+            name = raw[1:] if raw.startswith("_") else raw
+            self.addrs[name] = loc["addr"]
+            self.spaces[name] = loc["space"]
+        self.by_line: dict[tuple[str, int], list[int]] = {}
+        for rec in debug_map.get("lines") or []:
+            self.by_line.setdefault((rec["file"], rec["line"]), []).append(rec["addr"])
+        self.lines = {k: min(v) for k, v in self.by_line.items()}
+        self._funcs = sorted(a for n, a in self.addrs.items() if self.spaces[n] == "code")
+
+    def line_addr(self, source_name, lineno, func_addr=None):
+        lo = func_addr if func_addr is not None else 0
+        later = [a for a in self._funcs if a > lo]
+        hi = later[0] if later else 1 << 16
+        candidates = sorted(l for f, l in self.by_line if f == source_name and l >= lineno)
+        for line in candidates:
+            inside = [a for a in self.by_line[(source_name, line)] if lo <= a < hi]
+            if inside:
+                return min(inside)
+        return None
+
+    def location(self, name: str, size: int) -> dict:
+        if name not in self.addrs:
+            raise SymbolTableError(
+                f"{name!r} has no address in the ACK map. Was the image built "
+                f"with -Gline -NL, and is the map the one of this image?")
+        space = self.spaces[name]
+        if space not in self.SPACES:
+            raise SymbolTableError(f"{name!r} is in space {space!r}, which this tool "
+                                   f"does not map. Refusing to guess.")
+        return {"space": space, "addr": self.addrs[name], "size": size}
 
 
 # ------------------------------------------------------------- C source scanning
@@ -279,7 +354,21 @@ def _label_for(lines: list[str], lineno: int, task: str, state: int) -> str:
 
 def build_symbol_table(cdb_text: str, c_source: str, *, fosc: int,
                        device: str, source_name: str | None = None) -> dict:
-    cdb = Cdb(cdb_text)
+    return _build(Cdb(cdb_text), c_source, fosc=fosc, device=device,
+                  source_name=source_name)
+
+
+def build_symbol_table_ack(debug_map: dict, c_source: str, *, fosc: int,
+                           device: str) -> dict:
+    """The same table for an ACK build, from the address map that
+    CrispStrobe/ack's scripts/i51-debuginfo.py writes (`--map`) for an image
+    built with `ack -Gline -NL`. `c_source` is the C that was compiled."""
+    return _build(AckMap(debug_map), c_source, fosc=fosc, device=device,
+                  source_name=debug_map.get("source"))
+
+
+def _build(cdb, c_source: str, *, fosc: int, device: str,
+           source_name: str | None = None) -> dict:
     tasks = scan_tasks(c_source)
     yield_map = scan_yield_map(c_source)
 
@@ -335,7 +424,7 @@ def build_symbol_table(cdb_text: str, c_source: str, *, fosc: int,
         yields = []
         for state, lineno, label in sorted(tasks[name]):
             entry = {"state": state, "label": label}
-            addr = cdb.lines.get((source_name, lineno))
+            addr = cdb.line_addr(source_name, lineno, cdb.addrs.get(name))
             if addr is not None:
                 entry["addr"] = addr
             block = yield_map.get(name, {}).get(state)
@@ -347,7 +436,7 @@ def build_symbol_table(cdb_text: str, c_source: str, *, fosc: int,
         if missing:
             raise SymbolTableError(
                 f"{name}: no code address for the case labels of states {missing}. "
-                f"Was the image built with --debug?"
+                f"Was the image built with {cdb.debug_flag}?"
             )
 
         out_tasks.append({
@@ -390,7 +479,10 @@ def build_symbol_table(cdb_text: str, c_source: str, *, fosc: int,
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
-    ap.add_argument("--cdb", required=True, help="the LINKED .cdb from sdcc --debug")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--cdb", help="the LINKED .cdb from sdcc --debug")
+    src.add_argument("--ack-map", help="an ACK build's address map "
+                     "(CrispStrobe/ack scripts/i51-debuginfo.py --map)")
     ap.add_argument("--source", required=True, help="the generated C the .cdb describes")
     ap.add_argument("--fosc", type=int, default=11059200)
     ap.add_argument("--device", default="stc12c5a60s2")
@@ -399,13 +491,18 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     try:
-        table = build_symbol_table(
-            open(args.cdb).read(),
-            open(args.source).read(),
-            fosc=args.fosc,
-            device=args.device,
-            source_name=args.source_name,
-        )
+        if args.ack_map:
+            table = build_symbol_table_ack(
+                json.load(open(args.ack_map)), open(args.source).read(),
+                fosc=args.fosc, device=args.device)
+        else:
+            table = build_symbol_table(
+                open(args.cdb).read(),
+                open(args.source).read(),
+                fosc=args.fosc,
+                device=args.device,
+                source_name=args.source_name,
+            )
     except SymbolTableError as exc:
         print(f"stc_symtab: {exc}", file=sys.stderr)
         return 1

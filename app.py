@@ -774,7 +774,9 @@ class CompileReq(BaseModel):
     symbols: bool = False
     # "sdcc" (the default) or "ack": the Amsterdam Compiler Kit as a second
     # 8051 toolchain, for C, Pascal, Modula-2 and BASIC on the same parts
-    # (ack_build.py). Only where an ACK bundle is deployed.
+    # (ack_build.py). Only where an ACK bundle is deployed. `disassemble` and
+    # `symbols` work there too (ack -Gline -NL; the symbol table's locations
+    # are in xram, where ACK keeps C globals).
     toolchain: str = "sdcc"
 
 

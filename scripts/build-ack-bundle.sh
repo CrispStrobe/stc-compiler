@@ -27,9 +27,15 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 cp -a "$WORK/staging/bin" "$WORK/staging/lib" "$WORK/staging/share" "$OUT/"
 rm -rf "$OUT/share/ack/examples"
+# The debug-data tool of the same commit (listing + address map from a
+# -Gline -NL image; ack_build.py runs it for `disassemble` and `symbols`).
+# It needs only python3 and the bundle's bin/anm and bin/aslod.
+mkdir -p "$OUT/scripts"
+cp scripts/i51-debuginfo.py "$OUT/scripts/"
 cat > "$OUT/manifest.json" <<JSON
 {"source_repository": "https://github.com/CrispStrobe/ack",
  "revision": "$SHA",
- "platforms": ["stc12", "stc15", "stc89", "stc15w", "mcs51"]}
+ "platforms": ["stc12", "stc15", "stc89", "stc15w", "mcs51"],
+ "tools": ["scripts/i51-debuginfo.py"]}
 JSON
 echo "vendor/ack: ACK $SHA, $(du -sh "$OUT" | cut -f1)"

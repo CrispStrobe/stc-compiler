@@ -28,6 +28,13 @@ jobs:
         run: python3 ./scripts/test-roundtrip.py
       - name: Debug symbol table
         run: python3 ./scripts/test-symtab.py
+      # The same table from an ACK build's address map (synthetic map; the
+      # real-build tests need an ACK bundle: test_ack_build.py and
+      # scripts/test-ack-debug.py).
+      - name: Debug symbol table from an ACK map
+        run: |
+          pip install --quiet pytest
+          python3 -m pytest -q test_ack_symtab.py
       # The micro:bit target has no compiler to hold it to account, so the
       # generated MicroPython is EXECUTED against a stub instead: that the
       # cooperative generators interleave, that a wait lasts about as long as

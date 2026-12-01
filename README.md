@@ -136,6 +136,21 @@ a second 8051 compiler for the same parts, with `language` `c`, `keil`,
 refused with `"stage": "toolchain"`, and `GET /health` reports
 `"ack": {"available": false}`.
 
+BrickWright pseudocode (`"language": "pseudocode"`) builds on this route too,
+for the 8051 parts above: the DEVICE line picks the target, and the generated
+C's few SDCC keywords (`__interrupt(n)`, `__code`, `__sbit`/`__sfr __at`) are
+spelled the Keil way and run through `keil2ack.py`; any other SDCC keyword is
+refused. The response's `c` is the ACK C that was compiled.
+`"disassemble": true` and `"symbols": true` work as on the SDCC route and
+return the same fields: the image is built with `ack -Gline -NL` (which, like
+`--debug`, changes the image), the bundle's `scripts/i51-debuginfo.py` writes
+the `listing` (`format: "ack"`) and an address map, and `stc_symtab.py` turns
+the map into the same symbol table. One difference: ACK keeps C globals in
+external RAM, so `bw_ms`, `<task>_state` and `<task>_until` are in space
+`"xram"`, not `"iram"`. `scripts/test-ack-debug.py` checks a build end to end
+against emu8051-stc (`EMU8051_JS`) and ucsim-stc (`UCSIM`), and against the
+SDCC build of the same fixture.
+
 Success:
 
 ```jsonc
