@@ -80,6 +80,7 @@ def test_c_compiles_to_hex(target):
     text = base64.b64decode(out["base64"]).decode()
     assert text.startswith(":") and text.rstrip().endswith(":00000001FF")
     assert 0 < out["size"]["code"] <= out["size"]["flash"]
+    assert set(out["provenance"]) == {"source", "revision"}
 
 
 @needs_ack

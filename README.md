@@ -130,7 +130,9 @@ a second 8051 compiler for the same parts, with `language` `c`, `keil`,
 [`keil2ack.py`](keil2ack.py) first, see [Keil C51](#keil-c51)). Targets map to ACK platforms (`stc12c5a60s2`/`stc12c5a16s2`
 → stc12, `stc15f2k60s2` → stc15, `stc15w408as` → stc15w, `stc89c52rc`/`stc89c52`
 → stc89, `mcs51` → mcs51); the response has the shape below plus
-`"toolchain": "ack"`, `"platform"` and `"size": {code, flash}`. No `options`;
+`"toolchain": "ack"`, `"platform"`, `"size": {code, flash}` and
+`"provenance": {source, revision}` (the bundle's repository and commit, from
+its manifest). No `options`;
 `defines` and `fosc` pass through as `-D`. It needs the `vendor/ack` bundle
 (`scripts/build-ack-bundle.sh`, not committed): without it the request is
 refused with `"stage": "toolchain"`, and `GET /health` reports
