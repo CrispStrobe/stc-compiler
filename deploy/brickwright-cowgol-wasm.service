@@ -16,7 +16,7 @@ Environment="GIT_CONFIG_KEY_0=safe.directory"
 Environment="GIT_CONFIG_VALUE_0=/opt/brickwright-cowgol-wasm/cowgol"
 Environment="PYTHONDONTWRITEBYTECODE=1"
 EnvironmentFile=/etc/brickwright-cowgol-wasm.env
-TimeoutStartSec=300
+TimeoutStartSec=540
 ExecStartPre=/opt/brickwright-cowgol-wasm/venv/bin/python -m cowgol_wasm_build
 ExecStart=/opt/brickwright-cowgol-wasm/venv/bin/python -m uvicorn cowgol_wasm_service:app --host 127.0.0.1 --port 18790
 Restart=on-failure

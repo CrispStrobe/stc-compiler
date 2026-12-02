@@ -114,7 +114,7 @@ if __name__ == "__main__":
         ("wasm32-wasi", r'include "cowgol.coh"; print("Cowgol WASI ready\n");'),
         ("wasm32-brickwright", 'include "cowgol.coh"; include "brickwright.coh"; bw_canvas_pixel(1, 1, 255);'),
     ):
-        result = build(code, target, timeout=120)
+        result = build(code, target, timeout=240)
         if not result["success"]:
             sys.exit(result.get("log") or result["error"])
         print(f"{target} compiler cache ready")
