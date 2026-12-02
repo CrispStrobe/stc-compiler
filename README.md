@@ -1629,8 +1629,13 @@ on the service.
 
 Run `COWGOL_WASM_SOURCE=/path/to/cowgol python3 -m unittest test_cowgol_wasm`
 before enabling the targets. Successful responses include the Cowgol commit
-and SDK version. Enable the two target names in Brickwright's existing
-`BW_COWGOL_HOSTED_TARGETS` setting after the service passes that check.
+and SDK version. Once the service passes the execution probe below, set
+`BW_COWGOL_APPLICATION_ENDPOINT` in the Brickwright build to its HTTPS
+`/compile` URL.
+
+The [Vercel staging workflow](deploy/vercel-cowgol/README.md) packages
+these two application profiles in a dedicated project using a
+checksum-pinned Linux SDK, source tree, and bootstrapped compiler stages.
 
 ### Run Cowgol Wasm as a dedicated Linux service
 

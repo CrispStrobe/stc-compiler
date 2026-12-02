@@ -1,8 +1,9 @@
-"""Optional Cowgol application compiler for an operator-installed SDK and source tree."""
+"""Optional Cowgol application compiler using an installed or bundled SDK."""
 
 import base64
 from dataclasses import dataclass
 from functools import lru_cache
+import logging
 import os
 from pathlib import Path
 import shlex
@@ -11,11 +12,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+from threading import Lock
+
+from cowgol_wasm_bundle import stage_bundle
 
 
 SOURCE_COMMIT = "cd3a20cebc4872c85c71d78d320f0c012e2d08e0"
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
+MAX_BUNDLED_ARTIFACT_BYTES = 3 * 1024 * 1024
 TIMEOUT = 25
+_bundle_lock = Lock()
+_logger = logging.getLogger(__name__)
 TARGETS = {
     "wasm32-wasi": {
         "description": "Cowgol WASI console application",
@@ -33,6 +40,7 @@ class Toolchain:
     source: Path
     emcc: str
     sdk_version: str
+    bundle: tempfile.TemporaryDirectory | None = None
 
 
 @lru_cache(maxsize=4)
@@ -53,14 +61,40 @@ def _configured(source_path, compiler):
     if version != SOURCE_COMMIT or status:
         return None
     try:
-        version = subprocess.run([emcc, "--version"], capture_output=True, check=True,
-                                 text=True, timeout=5).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
+        return Toolchain(source, emcc, _sdk_version(emcc))
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    return Toolchain(source, emcc, version[0]) if version else None
+
+
+def _sdk_version(emcc):
+    lines = subprocess.run([emcc, "--version"], capture_output=True, check=True,
+                           text=True, timeout=5).stdout.splitlines()
+    if not lines:
+        raise ValueError("Missing Emscripten version")
+    return lines[0]
+
+
+@lru_cache(maxsize=1)
+def _configured_bundle(archive, digest):
+    bundle = stage_bundle(archive, digest, SOURCE_COMMIT)
+    root = Path(bundle.name)
+    emcc = str(root / "emcc")
+    try:
+        return Toolchain(root / "cowgol", emcc, _sdk_version(emcc), bundle)
+    except BaseException:
+        bundle.cleanup()
+        raise
 
 
 def configured():
+    archive = os.environ.get("COWGOL_WASM_BUNDLE")
+    if archive:
+        with _bundle_lock:
+            try:
+                return _configured_bundle(archive, os.environ.get("COWGOL_WASM_BUNDLE_SHA256", ""))
+            except Exception:
+                _logger.exception("Could not initialize the pinned Cowgol Wasm SDK bundle")
+                return None
     return _configured(os.environ.get("COWGOL_WASM_SOURCE"), os.environ.get("COWGOL_WASM_EMCC", "emcc"))
 
 
@@ -68,15 +102,19 @@ def build(code, target, *, timeout=TIMEOUT):
     toolchain = configured()
     if toolchain is None:
         return {"success": False, "stage": "toolchain",
-                "error": "Cowgol Wasm needs the pinned source checkout and an installed Emscripten SDK."}
+                "error": "Cowgol Wasm needs a pinned source tree and an Emscripten SDK."}
+    artifact_limit = MAX_BUNDLED_ARTIFACT_BYTES if toolchain.bundle else MAX_ARTIFACT_BYTES
     with tempfile.TemporaryDirectory(prefix="cowgol-wasm-") as directory:
         work = Path(directory).resolve()
         source, output = work / "main.cow", work / "program.wasm"
         source.write_text(code, encoding="utf-8")
-        bootstrap = Path(os.environ["COWGOL_WASM_BUILD_DIR"]) if os.environ.get("COWGOL_WASM_BUILD_DIR") else work / "bootstrap"
+        build_dir = Path(toolchain.bundle.name) if toolchain.bundle else work
+        bootstrap = os.environ.get("COWGOL_WASM_BUILD_DIR", str(build_dir / "bootstrap"))
         command = [sys.executable, str(toolchain.source / "scripts/compile-wasm.py"),
                    str(source), "--profile", TARGETS[target]["profile"], "-o", str(output),
                    "--emcc", shlex.quote(toolchain.emcc), "--build-dir", str(bootstrap)]
+        if toolchain.bundle:
+            command.extend(["--bootstrap-cc", "cc"])
         try:
             with tempfile.TemporaryFile() as logs:
                 with subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL,
@@ -93,13 +131,15 @@ def build(code, target, *, timeout=TIMEOUT):
                 logs.seek(0)
                 log = logs.read(65536).decode("utf-8", "replace")
                 log = log.replace(str(work) + os.sep, "").replace(str(toolchain.source) + os.sep, "")
+                if toolchain.bundle:
+                    log = log.replace(toolchain.bundle.name + os.sep, "")
             if process.returncode:
                 return {"success": False, "stage": "compile", "error": "Cowgol Wasm compilation failed.", "log": log}
             with output.open("rb") as artifact:
-                binary = artifact.read(MAX_ARTIFACT_BYTES + 1)
+                binary = artifact.read(artifact_limit + 1)
         except OSError:
             return {"success": False, "stage": "compile", "error": "Cowgol Wasm compiler did not produce an artifact."}
-    if not binary.startswith(b"\0asm\x01\0\0\0") or len(binary) > MAX_ARTIFACT_BYTES:
+    if not binary.startswith(b"\0asm\x01\0\0\0") or len(binary) > artifact_limit:
         return {"success": False, "stage": "artifact", "error": "Cowgol compiler produced an invalid Wasm artifact."}
     return {"success": True, "base64": base64.b64encode(binary).decode("ascii"),
             "filename": output.name, "bytes": len(binary), "log": log, "language": "cowgol",

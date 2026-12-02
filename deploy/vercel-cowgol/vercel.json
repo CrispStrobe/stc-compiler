@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "builds": [
+    {
+      "src": "app.py",
+      "use": "@vercel/python",
+      "config": {
+        "includeFiles": ["cowgol-wasm-runtime.tar.xz", "cowgol-wasm-runtime.sha256", "compiler_runtime/**", "LICENSE"]
+      }
+    }
+  ],
+  "routes": [
+    { "src": "^/(compile|health)$", "dest": "app.py" }
+  ]
+}

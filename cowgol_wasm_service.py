@@ -8,8 +8,12 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from app import CompileReq, _guarded_build
 from cowgol_wasm_build import SOURCE_COMMIT, TARGETS, configured
+
+if __package__:
+    from .app import CompileReq, _guarded_build
+else:
+    from app import CompileReq, _guarded_build
 
 
 app = FastAPI(title="Brickwright Cowgol Wasm compiler", openapi_url=None)
