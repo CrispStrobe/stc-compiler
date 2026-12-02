@@ -17,7 +17,7 @@ service with toolchain "ack", disassemble and symbols on, and then:
     sdcc present, the (task_state, bw_ms) seen at every yield must equal the
     SDCC build's: the two images run the same schedule;
   * ucsim-stc (UCSIM=<path to ucsim_51>) halts at every yield address too,
-    with the state read from xram (`dx`).
+    with the state read from the table's emitted space (`di`/`dx`).
 
 Each emulator part is skipped, and says so, when its variable is unset.
 Needs an ACK bundle (STC_ACK_BUNDLE or vendor/ack) and node for emu8051-stc.
@@ -95,7 +95,8 @@ def main() -> int:
     ok(out["disassembly"] == lst["asm"], "disassembly is the listing's asm")
     ok(sym is not None, f"a symbol table ({out.get('symbols_error')})")
     sched = sym["scheduler"]
-    ok(sched["bw_ms"]["space"] == "xram", "bw_ms in xram (ACK keeps C globals there)")
+    ok(sched["bw_ms"]["space"] in ("iram", "xram", "sfr"),
+       f"bw_ms has an explicit space ({sched['bw_ms']['space']})")
     ok([t["name"] for t in sched["tasks"]] == ["bw_task0", "bw_task1"], "two tasks")
 
     sdcc = build("sdcc") if have_sdcc() else None
@@ -142,9 +143,13 @@ def main() -> int:
             hexf.write_bytes(base64.b64decode(out["base64"]))
             for t in sched["tasks"]:
                 loc = t["state"]
+                space_cmd = {"iram": "di", "xram": "dx", "sfr": "ds"}.get(loc["space"])
+                if not space_cmd:
+                    ok(False, f"{t['name']} state has unknown space {loc['space']!r}")
+                    continue
                 for y in t["yields"]:
                     cmds = (f"break 0x{y['addr']:04x}\nrun\npc\n"
-                            f"dx 0x{loc['addr']:04x} 0x{loc['addr'] + 1:04x}\nquit\n")
+                            f"{space_cmd} 0x{loc['addr']:04x} 0x{loc['addr'] + 1:04x}\nquit\n")
                     r = subprocess.run([os.environ["UCSIM"], "-t", "STC12", str(hexf)],
                                        input=cmds, capture_output=True, text=True, timeout=120)
                     stop = re.search(r"Stop at 0x0*([0-9a-f]+):.*Breakpoint", r.stdout)
@@ -153,7 +158,7 @@ def main() -> int:
                     value = int(mem.group(1), 16) | int(mem.group(2), 16) << 8 if mem else None
                     ok(stop and int(stop.group(1), 16) == y["addr"] and value == y["state"],
                        f"{t['name']} state {y['state']}: ucsim halted at "
-                       f"{stop.group(1) if stop else '?'}, xram state {value}")
+                       f"{stop.group(1) if stop else '?'}, {loc['space']} state {value}")
         else:
             print("  skip ucsim-stc (set UCSIM=<ucsim-stc>/ucsim/src/sims/s51.src/ucsim_51)")
 
