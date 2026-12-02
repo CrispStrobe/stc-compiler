@@ -54,6 +54,8 @@ EXCLUDED = {
         "talks to the deployed service; CI has no deployment to talk to",
     "test-disasm.py":
         "needs a built image from the lab repo (../stc/build) and SDCC",
+    "test-cowgol-wasm-http.py":
+        "needs a running dedicated Cowgol Wasm service and Emscripten SDK; used for host qualification",
     "test-reassemble.py":
         "needs a built image from the lab repo and a real assembler",
 }

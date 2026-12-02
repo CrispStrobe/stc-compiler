@@ -1631,3 +1631,25 @@ Run `COWGOL_WASM_SOURCE=/path/to/cowgol python3 -m unittest test_cowgol_wasm`
 before enabling the targets. Successful responses include the Cowgol commit
 and SDK version. Enable the two target names in Brickwright's existing
 `BW_COWGOL_HOSTED_TARGETS` setting after the service passes that check.
+
+### Run Cowgol Wasm as a dedicated Linux service
+
+The dedicated application serves only the two Cowgol Wasm profiles. It
+provides `GET /health` and `POST /compile`. Install the service code under
+`/opt/brickwright-cowgol-wasm/service` and its Python dependencies in a
+virtual environment at `/opt/brickwright-cowgol-wasm/venv` from
+`requirements.txt`. Put the clean,
+pinned Cowgol source checkout at `/opt/brickwright-cowgol-wasm/cowgol`.
+Install the Emscripten SDK separately.
+
+Copy `deploy/brickwright-cowgol-wasm.service` into `/etc/systemd/system`.
+Set `COWGOL_WASM_EMCC` and the SDK's `PATH` in
+`/etc/brickwright-cowgol-wasm.env`, then enable and start the service.
+It listens on loopback port 18790. Keep the existing hosted endpoint for
+the board compilers. For public access, configure a Brickwright HTTPS
+hostname to forward the compiler route to this service.
+
+Drive the running service with
+`python3 scripts/test-cowgol-wasm-http.py http://127.0.0.1:18790/compile
+--sdk <version> --compiler-commit <pin>`. The probe runs the actual response
+bytes and checks console and canvas behavior as well as a syntax error.
