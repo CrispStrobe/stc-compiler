@@ -1653,6 +1653,15 @@ include `deploy/brickwright-cowgol-wasm-apache.conf` inside that hostname's
 HTTPS virtual host. The include forwards only `/compile` and `/health`.
 Apache supplies the client address used by the backend's rate limit.
 
+The provided `deploy/brickwright-cowgol-wasm-acme.conf` exposes the
+ACME challenge path for `compiler.crispstro.be`. Create the webroot at
+`/var/www/brickwright-cowgol-acme`, install it under Apache's
+`sites-available`, and enable it. Once the hostname resolves to the VPS,
+issue the certificate with
+`certbot certonly --webroot -w /var/www/brickwright-cowgol-acme -d compiler.crispstro.be`.
+Enable `deploy/brickwright-cowgol-wasm-ssl.conf` only after the certificate
+exists. Run `apache2ctl configtest` before reloading Apache.
+
 After the certificate and proxy are active, run the same HTTP probe below
 against the public HTTPS URL before updating `BW_COWGOL_APPLICATION_ENDPOINT`
 in Brickwright.
