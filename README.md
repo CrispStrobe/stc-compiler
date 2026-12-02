@@ -1614,3 +1614,20 @@ stcgal -P stc12 -p /dev/cu.usbserial-XXXX -l 2400 -b 115200 main.hex
   better.
 - `cjacker/opensource-toolchain-8051` difference-between-c51-and-sdcc.md —
   six items, all subsumed.
+
+### Optional Cowgol application Wasm compiler
+
+The `/compile` endpoint serves `wasm32-wasi` (console) and
+`wasm32-brickwright` (typed host imports) with `language: "cowgol"` and
+`format: "wasm"` when an operator installs the Cowgol fork at
+`cd3a20cebc4872c85c71d78d320f0c012e2d08e0` and an Emscripten SDK. Set
+`COWGOL_WASM_SOURCE` to that clean checkout, and optionally set
+`COWGOL_WASM_EMCC` to the SDK's `emcc` executable. The regular bundle does not
+include that SDK. A deployment needs a persistent SDK/cache and a process
+environment that supports compiler subprocesses. No compiled guest code runs
+on the service.
+
+Run `COWGOL_WASM_SOURCE=/path/to/cowgol python3 -m unittest test_cowgol_wasm`
+before enabling the targets. Successful responses include the Cowgol commit
+and SDK version. Enable the two target names in Brickwright's existing
+`BW_COWGOL_HOSTED_TARGETS` setting after the service passes that check.
