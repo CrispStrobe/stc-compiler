@@ -17,7 +17,7 @@ from threading import Lock
 from cowgol_wasm_bundle import stage_bundle
 
 
-SOURCE_COMMIT = "cd3a20cebc4872c85c71d78d320f0c012e2d08e0"
+SOURCE_COMMIT = "303f8ea80d27953764f274d5ff1ae907d2779431"
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 MAX_BUNDLED_ARTIFACT_BYTES = 3 * 1024 * 1024
 TIMEOUT = 25

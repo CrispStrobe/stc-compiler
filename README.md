@@ -1620,7 +1620,7 @@ stcgal -P stc12 -p /dev/cu.usbserial-XXXX -l 2400 -b 115200 main.hex
 The `/compile` endpoint serves `wasm32-wasi` (console) and
 `wasm32-brickwright` (typed host imports) with `language: "cowgol"` and
 `format: "wasm"` when an operator installs the Cowgol fork at
-`cd3a20cebc4872c85c71d78d320f0c012e2d08e0` and an Emscripten SDK. Set
+`303f8ea80d27953764f274d5ff1ae907d2779431` and an Emscripten SDK. Set
 `COWGOL_WASM_SOURCE` to that clean checkout, and optionally set
 `COWGOL_WASM_EMCC` to the SDK's `emcc` executable. The regular bundle does not
 include that SDK. A deployment needs a persistent SDK/cache and a process

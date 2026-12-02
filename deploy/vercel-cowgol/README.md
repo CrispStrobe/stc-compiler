@@ -57,3 +57,10 @@ An authenticated OPTIONS request with an opaque origin passed CORS.
 Brickwright's Chromium test used a loopback relay authenticated through the
 Vercel CLI. It verified Controller output and canvas pixels, byte-identical
 downloads and reopening, source diagnostics, and cancellation in the editor.
+
+The [source refresh](https://vercel.com/crispstrobes-projects/brickwright-cowgol-wasm/54E6Jao8fApCCyaKwQ42eVjKwG4t)
+uses Cowgol `303f8ea80d27953764f274d5ff1ae907d2779431` and Emscripten 3.1.25.
+Its Linux SDK archive is 74,426,716 bytes, SHA-256
+`ffd4c362a88a8aedde49dfe059efbe0d7b729e4ffb3503525cf0c7da6b0693f9`.
+All five SDK tests passed on Linux from the extracted archive. Both HTTPS
+execution probes produced the same Wasm bytes as the previous deployment.
