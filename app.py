@@ -445,15 +445,14 @@ def _guarded_build(req: "CompileReq", request: Request):
         _slot_release()
 
 
-# What a COMPLETE stage looks like, so a stale one can be told from a good
-# one. bin/ has been checked for sdcc since the partial-copy bug; share/ was
-# never checked at all, and on 2026-09-05 that bit: adding lib/z80 to the
-# repo did nothing for a process whose /tmp/sdcc/share was copied before it
-# existed, so `sdcc -mz80` linked against /usr/share/sdcc instead -- a
-# directory Vercel does not have. The z80 crt0 is the sentinel because it is
-# the newest thing in the bundle; anything older cannot prove freshness.
+# Require the architecture headers as well as the runtime when reusing a stage.
 STAGE_BIN_SENTINEL = os.path.join(STAGE_BIN, "sdcc")
-STAGE_SHARE_SENTINEL = os.path.join(STAGE_SHARE, "sdcc", "lib", "z80", "crt0.rel")
+STAGE_SHARE_FILES = (
+    "sdcc/lib/z80/crt0.rel",
+    "sdcc/include/asm/default/features.h",
+    "sdcc/include/asm/mcs51/features.h",
+    "sdcc/include/asm/z80/features.h",
+)
 
 
 def stage_toolchain():
@@ -463,7 +462,7 @@ def stage_toolchain():
     by wiping and recopying; heal a STALE share/ by overlaying the missing
     files rather than wiping, because another request may be reading it."""
     bin_ok = os.path.isdir(STAGE_BIN) and os.path.exists(STAGE_BIN_SENTINEL)
-    share_ok = os.path.exists(STAGE_SHARE_SENTINEL)
+    share_ok = all(os.path.isfile(os.path.join(STAGE_SHARE, path)) for path in STAGE_SHARE_FILES)
     if bin_ok and share_ok:
         return
     os.makedirs(STAGE, exist_ok=True)
