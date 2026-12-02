@@ -1645,7 +1645,8 @@ Install the Emscripten SDK separately.
 Copy `deploy/brickwright-cowgol-wasm.service` into `/etc/systemd/system`.
 Set `COWGOL_WASM_EMCC` and the SDK's `PATH` in
 `/etc/brickwright-cowgol-wasm.env`, then enable and start the service.
-It listens on loopback port 18790. Keep the existing hosted endpoint for
+The unit compiles both profiles during startup to warm its own SDK and
+Cowgol compiler cache. It listens on loopback port 18790. Keep the existing hosted endpoint for
 the board compilers. For public access, configure a Brickwright HTTPS
 hostname to forward the compiler route to this service.
 

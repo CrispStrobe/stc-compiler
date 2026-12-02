@@ -23,12 +23,12 @@ def post(endpoint, target, code):
 
 
 def wait_for_http(endpoint):
-    url = endpoint.removesuffix("/compile") + "/openapi.json"
+    url = endpoint.removesuffix("/compile") + "/health"
     deadline = time.monotonic() + 30
     while True:
         try:
             with urlopen(url, timeout=3) as response:
-                if response.status == 200:
+                if response.status == 200 and json.load(response)["ok"]:
                     return
         except (URLError, TimeoutError):
             if time.monotonic() >= deadline:

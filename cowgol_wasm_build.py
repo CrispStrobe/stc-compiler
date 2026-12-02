@@ -64,7 +64,7 @@ def configured():
     return _configured(os.environ.get("COWGOL_WASM_SOURCE"), os.environ.get("COWGOL_WASM_EMCC", "emcc"))
 
 
-def build(code, target):
+def build(code, target, *, timeout=TIMEOUT):
     toolchain = configured()
     if toolchain is None:
         return {"success": False, "stage": "toolchain",
@@ -73,15 +73,16 @@ def build(code, target):
         work = Path(directory).resolve()
         source, output = work / "main.cow", work / "program.wasm"
         source.write_text(code, encoding="utf-8")
+        bootstrap = Path(os.environ["COWGOL_WASM_BUILD_DIR"]) if os.environ.get("COWGOL_WASM_BUILD_DIR") else work / "bootstrap"
         command = [sys.executable, str(toolchain.source / "scripts/compile-wasm.py"),
                    str(source), "--profile", TARGETS[target]["profile"], "-o", str(output),
-                   "--emcc", shlex.quote(toolchain.emcc), "--build-dir", str(work / "bootstrap")]
+                   "--emcc", shlex.quote(toolchain.emcc), "--build-dir", str(bootstrap)]
         try:
             with tempfile.TemporaryFile() as logs:
                 with subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL,
                                       stdout=logs, stderr=subprocess.STDOUT, start_new_session=True) as process:
                     try:
-                        process.wait(timeout=TIMEOUT)
+                        process.wait(timeout=timeout)
                     except subprocess.TimeoutExpired:
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
@@ -104,3 +105,16 @@ def build(code, target):
             "filename": output.name, "bytes": len(binary), "log": log, "language": "cowgol",
             "target": target, "format": "wasm", "toolchain": f"cowgol-{target}",
             "compiler_commit": SOURCE_COMMIT, "compiler_version": toolchain.sdk_version, "artifact_kind": "executable"}
+
+
+if __name__ == "__main__":
+    # Build exactly the same profiles as a request, without spending its
+    # deadline on a freshly installed SDK's system libraries or bootstrap.
+    for target, code in (
+        ("wasm32-wasi", r'include "cowgol.coh"; print("Cowgol WASI ready\n");'),
+        ("wasm32-brickwright", 'include "cowgol.coh"; include "brickwright.coh"; bw_canvas_pixel(1, 1, 255);'),
+    ):
+        result = build(code, target, timeout=120)
+        if not result["success"]:
+            sys.exit(result.get("log") or result["error"])
+        print(f"{target} compiler cache ready")

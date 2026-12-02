@@ -12,7 +12,7 @@ from app import CompileReq, _guarded_build
 from cowgol_wasm_build import SOURCE_COMMIT, TARGETS, configured
 
 
-app = FastAPI(title="Brickwright Cowgol Wasm compiler", docs_url=None, redoc_url=None)
+app = FastAPI(title="Brickwright Cowgol Wasm compiler", openapi_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 # The VPS runs other applications. One SDK compile is enough for this endpoint.
