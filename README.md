@@ -1614,3 +1614,64 @@ stcgal -P stc12 -p /dev/cu.usbserial-XXXX -l 2400 -b 115200 main.hex
   better.
 - `cjacker/opensource-toolchain-8051` difference-between-c51-and-sdcc.md —
   six items, all subsumed.
+
+### Optional Cowgol application Wasm compiler
+
+The `/compile` endpoint serves `wasm32-wasi` (console) and
+`wasm32-brickwright` (typed host imports) with `language: "cowgol"` and
+`format: "wasm"` when an operator installs the Cowgol fork at
+`cd3a20cebc4872c85c71d78d320f0c012e2d08e0` and an Emscripten SDK. Set
+`COWGOL_WASM_SOURCE` to that clean checkout, and optionally set
+`COWGOL_WASM_EMCC` to the SDK's `emcc` executable. The regular bundle does not
+include that SDK. A deployment needs a persistent SDK/cache and a process
+environment that supports compiler subprocesses. No compiled guest code runs
+on the service.
+
+Run `COWGOL_WASM_SOURCE=/path/to/cowgol python3 -m unittest test_cowgol_wasm`
+before enabling the targets. Successful responses include the Cowgol commit
+and SDK version. Once the service passes the execution probe below, set
+`BW_COWGOL_APPLICATION_ENDPOINT` in the Brickwright build to its HTTPS
+`/compile` URL.
+
+The [Vercel staging workflow](deploy/vercel-cowgol/README.md) packages
+these two application profiles in a dedicated project using a
+checksum-pinned Linux SDK, source tree, and bootstrapped compiler stages.
+
+### Run Cowgol Wasm as a dedicated Linux service
+
+The dedicated application serves only the two Cowgol Wasm profiles. It
+provides `GET /health` and `POST /compile`. Install the service code under
+`/opt/brickwright-cowgol-wasm/service` and its Python dependencies in a
+virtual environment at `/opt/brickwright-cowgol-wasm/venv` from
+`requirements.txt`. Put the clean,
+pinned Cowgol source checkout at `/opt/brickwright-cowgol-wasm/cowgol`.
+Install the Emscripten SDK separately.
+
+Copy `deploy/brickwright-cowgol-wasm.service` into `/etc/systemd/system`.
+Set `COWGOL_WASM_EMCC` and the SDK's `PATH` in
+`/etc/brickwright-cowgol-wasm.env`, then enable and start the service.
+The unit compiles both profiles during startup to warm its own SDK and
+Cowgol compiler cache. It listens on loopback port 18790. Keep the existing hosted endpoint for
+the board compilers. For public access, configure a Brickwright HTTPS
+hostname to forward the compiler route to this service. With Apache,
+include `deploy/brickwright-cowgol-wasm-apache.conf` inside that hostname's
+HTTPS virtual host. The include forwards only `/compile` and `/health`.
+Apache supplies the client address used by the backend's rate limit.
+
+The provided `deploy/brickwright-cowgol-wasm-acme.conf` exposes the
+ACME challenge path for `compiler.crispstro.be`. Create the webroot at
+`/var/www/brickwright-cowgol-acme`, install it under Apache's
+`sites-available`, and enable it. Once the hostname resolves to the VPS,
+issue the certificate with
+`certbot certonly --webroot -w /var/www/brickwright-cowgol-acme -d compiler.crispstro.be`.
+Enable `deploy/brickwright-cowgol-wasm-ssl.conf` only after the certificate
+exists. Run `apache2ctl configtest` before reloading Apache.
+
+After the certificate and proxy are active, run the same HTTP probe below
+against the public HTTPS URL before updating `BW_COWGOL_APPLICATION_ENDPOINT`
+in Brickwright.
+
+Drive the running service with
+`python3 scripts/test-cowgol-wasm-http.py http://127.0.0.1:18790/compile
+--sdk <version> --compiler-commit <pin>`. The probe runs the actual response
+bytes and checks console and canvas behavior as well as a syntax error.

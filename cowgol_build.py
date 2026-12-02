@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import time
 
+import cowgol_wasm_build
+
 
 ROOT = Path(__file__).resolve().parent
 MAX_SOURCE_BYTES = 1_000_000
@@ -146,7 +148,7 @@ def _cross_toolchain(spec):
     return None
 
 
-def bundle_status():
+def _bundle_status():
     directory = bundle_root()
     try:
         manifest = json.loads((directory / "manifest.json").read_text())
@@ -165,6 +167,16 @@ def bundle_status():
     except (OSError, ValueError, TypeError):
         return {"available": False, "targets": {}, "missing_targets": sorted(TARGETS),
                 "reason": "Cowgol bundle is not installed; run scripts/build-cowgol-bundle.py"}
+
+
+def bundle_status():
+    status = _bundle_status()
+    if cowgol_wasm_build.configured() is not None:
+        status["targets"].update({target: spec["description"] for target, spec in cowgol_wasm_build.TARGETS.items()})
+        status.update(available=True, wasm_compiler_commit=cowgol_wasm_build.SOURCE_COMMIT)
+        status.pop("reason", None)
+    status["missing_targets"] = sorted((set(TARGETS) | set(cowgol_wasm_build.TARGETS)) - status["targets"].keys())
+    return status
 
 
 def _stage_bundle(directory):
@@ -405,9 +417,10 @@ def riscv_image(artifact):
 
 def build_cowgol(req):
     target = ALIASES.get(req.target.lower(), req.target.lower())
-    spec = TARGETS.get(target)
+    specs = {**TARGETS, **cowgol_wasm_build.TARGETS}
+    spec = specs.get(target)
     if spec is None:
-        return {"success": False, "stage": "target", "error": f"Cowgol has no hosted target {req.target!r}; known: " + ", ".join(TARGETS)}
+        return {"success": False, "stage": "target", "error": f"Cowgol has no hosted target {req.target!r}; known: " + ", ".join(specs)}
     if req.format != spec["format"]:
         return {"success": False, "stage": "target", "error": f"Cowgol target {target} requires format {spec['format']!r}"}
     if req.options or req.defines:
@@ -417,7 +430,9 @@ def build_cowgol(req):
     refusal = reject_source(req.code, spec.get("cross", spec["family"]))
     if refusal:
         return refusal
-    status = bundle_status()
+    if target in cowgol_wasm_build.TARGETS:
+        return cowgol_wasm_build.build(req.code, target)
+    status = _bundle_status()
     if target not in status["targets"]:
         installation = ("install the Cowgol bundle and the service's riscv-gcc/picolibc runtime"
                         if spec.get("cross") == "riscv32"

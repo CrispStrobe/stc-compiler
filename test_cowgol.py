@@ -231,14 +231,16 @@ class CowgolBoundaryTests(unittest.TestCase):
                 cowgol.riscv_image(candidate)
 
     def test_missing_bundle_is_reported_without_c_fallback(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"COWGOL_BUNDLE": temporary}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(
+                os.environ, {"COWGOL_BUNDLE": temporary, "COWGOL_WASM_SOURCE": ""}):
             self.assertEqual(cowgol.bundle_status()["targets"], {})
             result = cowgol.build_cowgol(request())
             self.assertFalse(result["success"])
             self.assertEqual(result["stage"], "toolchain")
 
     def test_missing_riscv_gcc_does_not_hide_the_installed_c_export(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"COWGOL_BUNDLE": temporary}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(
+                os.environ, {"COWGOL_BUNDLE": temporary, "COWGOL_WASM_SOURCE": ""}):
             directory = Path(temporary)
             for name in ("bin/cowfe-cgen", "bin/cowbe-cgen", "bin/cowlink-cgen", "rt/cgen/cowgol.coh",
                          "rt/cgen/brickwright.coh", "rt/common.coh", "rt/cgen/cowgol.h",
@@ -255,7 +257,8 @@ class CowgolBoundaryTests(unittest.TestCase):
                 self.assertIn("riscv-gcc/picolibc", result["error"])
 
     def test_missing_avr_gcc_is_explicit_and_does_not_hide_c_export(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"COWGOL_BUNDLE": temporary}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(
+                os.environ, {"COWGOL_BUNDLE": temporary, "COWGOL_WASM_SOURCE": ""}):
             directory = Path(temporary)
             for name in cowgol._required(cowgol.TARGETS["atmega328p"])[0]:
                 output = directory / name
