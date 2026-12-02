@@ -1648,7 +1648,14 @@ Set `COWGOL_WASM_EMCC` and the SDK's `PATH` in
 The unit compiles both profiles during startup to warm its own SDK and
 Cowgol compiler cache. It listens on loopback port 18790. Keep the existing hosted endpoint for
 the board compilers. For public access, configure a Brickwright HTTPS
-hostname to forward the compiler route to this service.
+hostname to forward the compiler route to this service. With Apache,
+include `deploy/brickwright-cowgol-wasm-apache.conf` inside that hostname's
+HTTPS virtual host. The include forwards only `/compile` and `/health`.
+Apache supplies the client address used by the backend's rate limit.
+
+After the certificate and proxy are active, run the same HTTP probe below
+against the public HTTPS URL before updating `BW_COWGOL_APPLICATION_ENDPOINT`
+in Brickwright.
 
 Drive the running service with
 `python3 scripts/test-cowgol-wasm-http.py http://127.0.0.1:18790/compile
