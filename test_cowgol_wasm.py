@@ -26,6 +26,13 @@ class CowgolWasmTests(unittest.TestCase):
                 self.assertIn(target, status["missing_targets"])
                 self.assertEqual(cowgol_build.build_cowgol(request(target))["stage"], "toolchain")
 
+    def test_wasm_status_keeps_existing_compiler_routes(self):
+        existing = {"available": True, "targets": {"cowgol-cgen": "C source"}, "missing_targets": []}
+        with patch.object(cowgol_build, "_bundle_status", return_value=existing), patch.object(
+                cowgol_wasm_build, "configured", return_value=object()):
+            status = cowgol_build.bundle_status()
+            self.assertEqual(set(status["targets"]), {"cowgol-cgen", *cowgol_wasm_build.TARGETS})
+
     def test_format_options_and_untrusted_source_are_checked_before_the_sdk(self):
         with patch.object(cowgol_wasm_build, "build") as build:
             self.assertEqual(cowgol_build.build_cowgol(request(format="bin"))["stage"], "target")
