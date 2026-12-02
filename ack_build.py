@@ -29,8 +29,9 @@ Debug data (I51-PLAN M5.2): `disassemble` and `symbols` build with
 the image, and the data is valid only for the image returned with it) and
 run the ACK bundle's scripts/i51-debuginfo.py, which writes the listing
 {asm, lineMap, format: "ack", v: 1} and an address map. stc_symtab turns
-the map into the spec-004 symbol table. ACK keeps C globals in external
-RAM, so the table's locations are in space "xram".
+the map into the spec-004 symbol table. ACK's current allocator places
+these scheduler statics in internal RAM, so the table records `iram`; the
+loader must always use the emitted `space`, never an assumed xram address.
 """
 
 import base64
