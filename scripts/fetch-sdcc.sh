@@ -58,6 +58,11 @@ done
 S="$WORK/x/usr/share/sdcc"
 cp -R "$S/include/mcs51" "$ROOT/share/sdcc/include/"
 cp "$S"/include/*.h "$ROOT/share/sdcc/include/"
+# sdcc-lib.h dispatches to these headers from standard headers such as stdio.h.
+mkdir -p "$ROOT/share/sdcc/include/asm"
+for port in default mcs51 z80; do
+  cp -R "$S/include/asm/$port" "$ROOT/share/sdcc/include/asm/"
+done
 # The four mcs51 memory models. --model-small is the default; the others are
 # cheap to carry and let callers pass --model-large etc.
 for m in small medium large huge; do
