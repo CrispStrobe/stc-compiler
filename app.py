@@ -1340,7 +1340,10 @@ def build_6502(req: CompileReq, generated_c: str | None,
         # pitfall it creates is handled in the EMITTER (the static
         # volatile sink), not by weakening optimization here.
         asm = os.path.join(work, "main.s")
-        cc_cmd = [tool("cc65"), "-t", "none", "--cpu", "65C02", "-O",
+        # With `lines`, cc65 -g and ca65 -g carry the C line records and
+        # ld65 --dbgfile resolves them to addresses; the ROM is unchanged.
+        debug = ["-g"] if req.lines else []
+        cc_cmd = [tool("cc65"), "-t", "none", "--cpu", "65C02", "-O", *debug,
                   "-o", asm]
         for name, value in req.defines.items():
             cc_cmd.append(f"-D{name}" if value is None else f"-D{name}={value}")
@@ -1354,7 +1357,7 @@ def build_6502(req: CompileReq, generated_c: str | None,
                     "log": log, "c": generated_c}
 
         obj = os.path.join(work, "main.o")
-        result = run([tool("ca65"), "--cpu", "65C02", "-o", obj, asm])
+        result = run([tool("ca65"), "--cpu", "65C02", *debug, "-o", obj, asm])
         log += ((result.stdout or "") + (result.stderr or "")).replace(work + os.sep, "")
         if result.returncode != 0:
             return {"success": False, "stage": "assemble",
@@ -1382,7 +1385,9 @@ def build_6502(req: CompileReq, generated_c: str | None,
         rom = os.path.join(work, "main.rom")
         labels = os.path.join(work, "main.lbl")
         result = run([tool("ld65"), "-C", os.path.join(BASE_DIR, "eater.cfg"),
-                      "-Ln", labels, "-o", rom, crt_obj, obj, none_lib])
+                      "-Ln", labels,
+                      *(["--dbgfile", os.path.join(work, "main.dbg")] if req.lines else []),
+                      "-o", rom, crt_obj, obj, none_lib])
         log += ((result.stdout or "") + (result.stderr or "")).replace(work + os.sep, "")
         if result.returncode != 0 or not os.path.exists(rom):
             return {"success": False, "stage": "link",
@@ -1422,11 +1427,32 @@ def build_6502(req: CompileReq, generated_c: str | None,
             "symbols": symbols,
             "toolchain": "cc65",
             "mcu": "eater6502",
+            **({"lines": lines} if (lines := _cc65_dbg_lines(os.path.join(work, "main.dbg"))
+                                    if req.lines else None) else {}),
         }
     except subprocess.TimeoutExpired:
         return {"success": False, "error": f"compile timed out after {COMPILE_TIMEOUT}s"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+_CC65_DBG_ROWS = ("file\t", "seg\t", "span\t", "line\t", "scope\t")
+
+
+def _cc65_dbg_lines(path: str) -> dict | None:
+    """The rows of ld65's debug file that place C lines: file, seg, span,
+    line and scope. File names keep only their base name and lose their
+    mtimes (no host paths in the response). None when there is no file."""
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        rows = [row for row in handle.read().splitlines() if row.startswith(_CC65_DBG_ROWS)]
+    rows = [re.sub(r',mtime=0x[0-9A-Fa-f]+', "", re.sub(r'name="[^"]*[\\/]([^"\\/]+)"', r'name="\1"', row))
+            if row.startswith("file\t") else row for row in rows]
+    text = "\n".join(rows) + "\n"
+    if len(text) > RISCV_LINE_TABLE_LIMIT:
+        return None
+    return {"file": "main.c", "format": "cc65-dbg", "dbg": text}
 
 
 _Z80_MAP_SYMBOL = re.compile(r"^\s+([0-9A-Fa-f]{8})\s+(\S+)\s+\S+\s*$")
