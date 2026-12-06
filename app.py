@@ -777,6 +777,19 @@ class CompileReq(BaseModel):
     # `symbols` work there too (ack -Gline -NL; the symbol table's locations
     # are in xram, where ACK keeps C globals).
     toolchain: str = "sdcc"
+    # riscv32-gcc, the ARM targets (rp2040, stm32f030) and z80: also return the
+    # image's DWARF line table, for source debugging. The build adds -g
+    # (-gdwarf-2 on ARM), which adds debug sections and changes no loaded
+    # byte; the response then carries
+    #   "lines": {"file": "main.c", "decodedLine": "<objdump --dwarf=decodedline>"}
+    # and the client (Brickwright's Code) reads its breakpoint and step sites
+    # from that table: for main.c, or for the file the C's #line directives
+    # name (CrispBASIC's editor.bas). On z80, sdcc --debug writes a .cdb whose
+    # C line and function rows come back as
+    #   "lines": {"file": "main.c", "format": "sdcc-cdb", "cdb": "<L:C / F: / L:G / L:XG rows>"}
+    # (sdcc honours #line, so those rows already name editor.bas). Other
+    # targets ignore it.
+    lines: bool = False
 
 
 _DEFINES_F_CPU = re.compile(r"^[ \t]*#[ \t]*define[ \t]+F_CPU\b", re.M)
@@ -1076,7 +1089,7 @@ def build_arm(req: CompileReq, spec: dict, generated_c: str | None,
            "-Wno-implicit-fallthrough",
            f"-T{ld_script}",
            ]
-    if req.symbols or req.disassemble:
+    if req.symbols or req.disassemble or req.lines:
         # Same DWARF-2 trap as AVR: gcc 8's default DWARF-4 produces line
         # records the bundled binutils 2.35 objdump decodes to nothing.
         cmd.append("-gdwarf-2")
@@ -1209,8 +1222,23 @@ def build_arm(req: CompileReq, spec: dict, generated_c: str | None,
             if not listing:
                 listing = f"(disassembly failed: {listing_artifact.get('error', 'unknown')})"
 
+        lines = None
+        if req.lines:
+            # The raw line table, as for riscv32-gcc: Brickwright's Code reads
+            # its breakpoint and step sites from it. Never fatal.
+            try:
+                decoded = subprocess.run([objdump, "--dwarf=decodedline", elf], capture_output=True,
+                                         text=True, timeout=15, env=env)
+                if decoded.returncode == 0 and len(decoded.stdout) <= RISCV_LINE_TABLE_LIMIT:
+                    lines = {"file": "main.c", "decodedLine": decoded.stdout.replace(work + os.sep, "")}
+                else:
+                    log += f"\n(no line table: objdump exited {decoded.returncode})"
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                log += f"\n(no line table: {exc})"
+
         return {
             "success": True,
+            **({"lines": lines} if lines is not None else {}),
             "c": generated_c,
             "translated": None,
             "unresolved": None,
@@ -1312,7 +1340,10 @@ def build_6502(req: CompileReq, generated_c: str | None,
         # pitfall it creates is handled in the EMITTER (the static
         # volatile sink), not by weakening optimization here.
         asm = os.path.join(work, "main.s")
-        cc_cmd = [tool("cc65"), "-t", "none", "--cpu", "65C02", "-O",
+        # With `lines`, cc65 -g and ca65 -g carry the C line records and
+        # ld65 --dbgfile resolves them to addresses; the ROM is unchanged.
+        debug = ["-g"] if req.lines else []
+        cc_cmd = [tool("cc65"), "-t", "none", "--cpu", "65C02", "-O", *debug,
                   "-o", asm]
         for name, value in req.defines.items():
             cc_cmd.append(f"-D{name}" if value is None else f"-D{name}={value}")
@@ -1326,7 +1357,7 @@ def build_6502(req: CompileReq, generated_c: str | None,
                     "log": log, "c": generated_c}
 
         obj = os.path.join(work, "main.o")
-        result = run([tool("ca65"), "--cpu", "65C02", "-o", obj, asm])
+        result = run([tool("ca65"), "--cpu", "65C02", *debug, "-o", obj, asm])
         log += ((result.stdout or "") + (result.stderr or "")).replace(work + os.sep, "")
         if result.returncode != 0:
             return {"success": False, "stage": "assemble",
@@ -1354,7 +1385,9 @@ def build_6502(req: CompileReq, generated_c: str | None,
         rom = os.path.join(work, "main.rom")
         labels = os.path.join(work, "main.lbl")
         result = run([tool("ld65"), "-C", os.path.join(BASE_DIR, "eater.cfg"),
-                      "-Ln", labels, "-o", rom, crt_obj, obj, none_lib])
+                      "-Ln", labels,
+                      *(["--dbgfile", os.path.join(work, "main.dbg")] if req.lines else []),
+                      "-o", rom, crt_obj, obj, none_lib])
         log += ((result.stdout or "") + (result.stderr or "")).replace(work + os.sep, "")
         if result.returncode != 0 or not os.path.exists(rom):
             return {"success": False, "stage": "link",
@@ -1394,11 +1427,32 @@ def build_6502(req: CompileReq, generated_c: str | None,
             "symbols": symbols,
             "toolchain": "cc65",
             "mcu": "eater6502",
+            **({"lines": lines} if (lines := _cc65_dbg_lines(os.path.join(work, "main.dbg"))
+                                    if req.lines else None) else {}),
         }
     except subprocess.TimeoutExpired:
         return {"success": False, "error": f"compile timed out after {COMPILE_TIMEOUT}s"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+_CC65_DBG_ROWS = ("file\t", "seg\t", "span\t", "line\t", "scope\t")
+
+
+def _cc65_dbg_lines(path: str) -> dict | None:
+    """The rows of ld65's debug file that place C lines: file, seg, span,
+    line and scope. File names keep only their base name and lose their
+    mtimes (no host paths in the response). None when there is no file."""
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        rows = [row for row in handle.read().splitlines() if row.startswith(_CC65_DBG_ROWS)]
+    rows = [re.sub(r',mtime=0x[0-9A-Fa-f]+', "", re.sub(r'name="[^"]*[\\/]([^"\\/]+)"', r'name="\1"', row))
+            if row.startswith("file\t") else row for row in rows]
+    text = "\n".join(rows) + "\n"
+    if len(text) > RISCV_LINE_TABLE_LIMIT:
+        return None
+    return {"file": "main.c", "format": "cc65-dbg", "dbg": text}
 
 
 _Z80_MAP_SYMBOL = re.compile(r"^\s+([0-9A-Fa-f]{8})\s+(\S+)\s+\S+\s*$")
@@ -1442,6 +1496,23 @@ def _parse_sdcc_errors(text: str, src_basename: str) -> list[dict]:
     for m in re.finditer(r"^\?ASlink-\w+-.+", text, re.M):
         errors.append({"line": 0, "message": m.group(0).strip()})
     return errors
+
+
+_CDB_LINE_ROWS = re.compile(r"^(?:L:C\$|F:|L:G\$|L:XG\$)")
+
+
+def _sdcc_cdb_lines(path: str) -> dict | None:
+    """The rows of sdcc's .cdb that place C lines: `L:C$file$line$...:addr`
+    plus the function records (F:, L:G$ entry, L:XG$ end). None when sdcc
+    wrote no .cdb; the image still runs, without source stops."""
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        rows = [row for row in handle.read().splitlines() if _CDB_LINE_ROWS.match(row)]
+    text = "\n".join(rows) + "\n"
+    if len(text) > RISCV_LINE_TABLE_LIMIT:
+        return None
+    return {"file": "main.c", "format": "sdcc-cdb", "cdb": text}
 
 
 def build_z80(req: CompileReq, spec: dict, generated_c: str | None,
@@ -1502,6 +1573,9 @@ def build_z80(req: CompileReq, spec: dict, generated_c: str | None,
                     "error": f"options must be flags, or plain values following "
                              f"a flag; rejected {opt!r}"}
         cmd.append(opt)
+    if req.lines:
+        # --debug only adds the .cdb/.adb side files; the image is unchanged.
+        cmd.append("--debug")
     cmd += ["-o", os.path.join(work, "main.ihx"), src]
 
     env = dict(os.environ, PATH=sdcc_dir + os.pathsep + os.environ.get("PATH", ""))
@@ -1586,6 +1660,7 @@ def build_z80(req: CompileReq, spec: dict, generated_c: str | None,
             "toolchain": "sdcc-z80",
             "mcu": spec["mcu"],
             **({"stages": stages_payload} if stages_payload else {}),
+            **({"lines": _sdcc_cdb_lines(os.path.join(work, "main.cdb"))} if req.lines else {}),
         }
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -1604,11 +1679,15 @@ def build_z80_cpm(req: CompileReq) -> dict:
         with open(os.path.join(work, "main.c"), "w", encoding="utf-8") as source:
             source.write(req.code)
         log = ""
+        # With `lines`, sdcc --debug writes its line records into the
+        # assembly, the assembler keeps them (-y) and the link resolves them
+        # to absolute addresses in main.cdb; the image is unchanged.
+        debug = ["--debug"] if req.lines else []
         commands = [
-            ["sdcc", "-mz80", "--std-c99", "-S", "main.c"],
-            ["sdasz80", "-og", "main.rel", "main.asm"],
+            ["sdcc", "-mz80", "--std-c99", *debug, "-S", "main.c"],
+            ["sdasz80", "-ogy" if req.lines else "-og", "main.rel", "main.asm"],
             ["sdasz80", "-o", "crt0.rel", "crt0.s"],
-            ["sdcc", "-mz80", "--no-std-crt0", "--code-loc", "0x0100",
+            ["sdcc", "-mz80", *debug, "--no-std-crt0", "--code-loc", "0x0100",
              "--data-loc", "0", "crt0.rel", "main.rel", "-o", "main.ihx"],
         ]
         try:
@@ -1619,7 +1698,7 @@ def build_z80_cpm(req: CompileReq) -> dict:
                 if result.returncode:
                     return {"success": False, "stage": "compile", "log": log,
                             "error": log.strip() or "SDCC could not compile the CP/M program"}
-                if command[0] == "sdcc" and command[-1] == "main.c":
+                if command[0] == "sdcc" and "-S" in command:
                     with open(os.path.join(work, "main.asm"), encoding="utf-8") as assembly:
                         if re.search(r"(?i)(?<![\w.])\.(?:include|incbin|define|macro|irp|irpc|rept)\b", assembly.read()):
                             return {"success": False, "error": "CP/M inline assembly cannot read files or expand assembler macros"}
@@ -1635,11 +1714,15 @@ def build_z80_cpm(req: CompileReq) -> dict:
             if packed.returncode or not image:
                 return {"success": False, "error": "SDCC did not produce a valid CP/M image",
                         "log": packed.stderr.decode("utf-8", errors="replace")}
+            lines = _sdcc_cdb_lines(os.path.join(work, "main.cdb")) if req.lines else None
         except (OSError, subprocess.TimeoutExpired):
             return {"success": False, "error": "CP/M compiler tools are unavailable or timed out"}
-        return {"success": True, "base64": base64.b64encode(image).decode("ascii"),
-                "filename": "main.com", "bytes": len(image), "origin": 0x0100,
-                "toolchain": "sdcc-z80-cpm", "log": log}
+        result = {"success": True, "base64": base64.b64encode(image).decode("ascii"),
+                  "filename": "main.com", "bytes": len(image), "origin": 0x0100,
+                  "toolchain": "sdcc-z80-cpm", "log": log}
+        if lines:
+            result["lines"] = lines
+        return result
 
 
 def _fosc_from_source(code: str) -> int | None:
@@ -1726,6 +1809,10 @@ def build_riscv(req: CompileReq, spec: dict, generated_c: str | None,
     }
 
 
+# The largest decoded line table returned beside a riscv32-gcc image (characters).
+RISCV_LINE_TABLE_LIMIT = 4 * 1024 * 1024
+
+
 def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
                     stem: str = "main") -> dict:
     """Compile ARBITRARY C for RV32 with the native gcc + picolibc bundle.
@@ -1773,6 +1860,8 @@ def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
         for name, val in (req.defines or {}).items():
             cmd.append(f"-D{name}" + (f"={val}" if val is not None else ""))
         cmd += list(req.options or [])
+        if req.lines:
+            cmd.append("-g")
         cmd += ["-L" + picolib, "-lc", "-lm", "-lgcc", "-o", elf]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True,
@@ -1791,6 +1880,21 @@ def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
             return {"success": False, "stage": "compile",
                     "error": f"the compiler produced no loadable image: {exc}",
                     "log": log, "c": generated_c}
+        lines = None
+        if req.lines:
+            # The bundle's own objdump (binutils 2.32), as for the other GCC
+            # targets' symbol tables. A failure is reported, never fatal: the
+            # image still runs, without source stops.
+            objdump = os.path.join(bin_dir, "riscv64-unknown-elf-objdump")
+            try:
+                decoded = subprocess.run([objdump, "--dwarf=decodedline", elf], capture_output=True,
+                                         text=True, timeout=15, env=env)
+                if decoded.returncode == 0 and len(decoded.stdout) <= RISCV_LINE_TABLE_LIMIT:
+                    lines = {"file": "main.c", "decodedLine": decoded.stdout.replace(work + os.sep, "")}
+                else:
+                    log += f"\n(no line table: objdump exited {decoded.returncode})"
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                log += f"\n(no line table: {exc})"
         total = sum(len(s["bytes"]) for s in image["segments"])
         mem = (f"RV32 image: {total} bytes across {len(image['segments'])} segment(s), "
                f"entry 0x{image['entry']:x}")
@@ -1802,6 +1906,7 @@ def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
             "symbols": None, "symbols_error": None,
             "toolchain": "riscv64-unknown-elf-gcc", "mcu": spec["mcu"],
             "entry": image["entry"],
+            **({"lines": lines} if lines is not None else {}),
             "image": {
                 "entry": image["entry"],
                 "segments": [

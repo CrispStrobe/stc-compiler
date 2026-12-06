@@ -276,6 +276,23 @@ class TestZ80Build(unittest.TestCase):
         self.assertEqual(result["mcu"], "z80")
         self.assertEqual(result["origin"], 0x0000)
 
+    def test_lines_returns_cdb_line_rows_and_keeps_the_image(self):
+        # Code's Z80 source debugging: --debug only writes side files, and the
+        # .cdb rows place each C line (and #line-named BASIC line) at an address.
+        code = ("int total;\nvoid put(int v) { total += v; }\nint main(void) {\n"
+                "    int i;\n#line 10 \"editor.bas\"\n    for (i = 1; i <= 3; i++) {\n"
+                "#line 20 \"editor.bas\"\n        put(i);\n    }\n    for (;;) {}\n}\n")
+        plain = build_z80(CompileReq(code=code, target="z80"), Z80_TARGETS["z80"], None)
+        lined = build_z80(CompileReq(code=code, target="z80", lines=True), Z80_TARGETS["z80"], None)
+        self.assertTrue(plain["success"] and lined["success"], lined.get("error"))
+        self.assertNotIn("lines", plain)
+        self.assertEqual(lined["hex"], plain["hex"], "--debug changes no loaded byte")
+        self.assertEqual(lined["lines"]["format"], "sdcc-cdb")
+        rows = lined["lines"]["cdb"].splitlines()
+        self.assertTrue(any(row.startswith("L:C$editor.bas$20$") for row in rows), rows[:8])
+        self.assertTrue(any(row.startswith("L:G$main$") for row in rows), "function entries come too")
+        self.assertFalse(any(row.startswith("L:A$") for row in rows), "assembler rows are dropped")
+
     def test_hex_is_valid_intel_hex(self):
         result = compile_bench()
         memory = load_ihex(result["hex"])      # asserts every checksum
