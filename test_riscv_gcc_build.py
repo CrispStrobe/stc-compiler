@@ -49,6 +49,20 @@ class RiscvGccBuild(unittest.TestCase):
         return build_riscv_gcc(CompileReq(code=code, language="c", target="riscv32-gcc"),
                                RISCV_TARGETS["riscv32-gcc"], None, "prog")
 
+    def test_lines_returns_the_line_table_and_keeps_the_image(self):
+        code = "#include <stdio.h>\nint main(void) {\n    int total = 0;\n" \
+               "    for (int i = 1; i <= 3; i++) total += i;\n    printf(\"%d\\n\", total);\n    return 0;\n}\n"
+        plain = self._build(code)
+        lined = build_riscv_gcc(CompileReq(code=code, language="c", target="riscv32-gcc", lines=True),
+                                RISCV_TARGETS["riscv32-gcc"], None, "prog")
+        self.assertTrue(plain["success"] and lined["success"], lined.get("error"))
+        self.assertNotIn("lines", plain)
+        self.assertEqual(lined["image"], plain["image"], "-g changes no loaded byte")
+        self.assertEqual(lined["lines"]["file"], "main.c")
+        rows = [row.split() for row in lined["lines"]["decodedLine"].splitlines()]
+        main_lines = {int(row[1]) for row in rows if len(row) >= 3 and row[0] == "main.c" and row[1].isdigit()}
+        self.assertIn(5, main_lines, "the printf line has code")
+
     def test_compiles_full_c_to_an_rv32_image(self):
         r = self._build(FULL_C)
         self.assertTrue(r["success"], r.get("error"))

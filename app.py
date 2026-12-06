@@ -777,6 +777,14 @@ class CompileReq(BaseModel):
     # `symbols` work there too (ack -Gline -NL; the symbol table's locations
     # are in xram, where ACK keeps C globals).
     toolchain: str = "sdcc"
+    # riscv32-gcc only: also return the image's DWARF line table, for source
+    # debugging. The build adds -g, which adds debug sections and changes no
+    # loaded byte; the response then carries
+    #   "lines": {"file": "main.c", "decodedLine": "<objdump --dwarf=decodedline>"}
+    # and the client (Brickwright's Code) reads its breakpoint and step sites
+    # from that table: for main.c, or for the file the C's #line directives
+    # name (CrispBASIC's editor.bas). Other targets ignore it.
+    lines: bool = False
 
 
 _DEFINES_F_CPU = re.compile(r"^[ \t]*#[ \t]*define[ \t]+F_CPU\b", re.M)
@@ -1726,6 +1734,10 @@ def build_riscv(req: CompileReq, spec: dict, generated_c: str | None,
     }
 
 
+# The largest decoded line table returned beside a riscv32-gcc image (characters).
+RISCV_LINE_TABLE_LIMIT = 4 * 1024 * 1024
+
+
 def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
                     stem: str = "main") -> dict:
     """Compile ARBITRARY C for RV32 with the native gcc + picolibc bundle.
@@ -1773,6 +1785,8 @@ def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
         for name, val in (req.defines or {}).items():
             cmd.append(f"-D{name}" + (f"={val}" if val is not None else ""))
         cmd += list(req.options or [])
+        if req.lines:
+            cmd.append("-g")
         cmd += ["-L" + picolib, "-lc", "-lm", "-lgcc", "-o", elf]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True,
@@ -1791,6 +1805,21 @@ def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
             return {"success": False, "stage": "compile",
                     "error": f"the compiler produced no loadable image: {exc}",
                     "log": log, "c": generated_c}
+        lines = None
+        if req.lines:
+            # The bundle's own objdump (binutils 2.32), as for the other GCC
+            # targets' symbol tables. A failure is reported, never fatal: the
+            # image still runs, without source stops.
+            objdump = os.path.join(bin_dir, "riscv64-unknown-elf-objdump")
+            try:
+                decoded = subprocess.run([objdump, "--dwarf=decodedline", elf], capture_output=True,
+                                         text=True, timeout=15, env=env)
+                if decoded.returncode == 0 and len(decoded.stdout) <= RISCV_LINE_TABLE_LIMIT:
+                    lines = {"file": "main.c", "decodedLine": decoded.stdout.replace(work + os.sep, "")}
+                else:
+                    log += f"\n(no line table: objdump exited {decoded.returncode})"
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                log += f"\n(no line table: {exc})"
         total = sum(len(s["bytes"]) for s in image["segments"])
         mem = (f"RV32 image: {total} bytes across {len(image['segments'])} segment(s), "
                f"entry 0x{image['entry']:x}")
@@ -1802,6 +1831,7 @@ def build_riscv_gcc(req: CompileReq, spec: dict, generated_c: str | None,
             "symbols": None, "symbols_error": None,
             "toolchain": "riscv64-unknown-elf-gcc", "mcu": spec["mcu"],
             "entry": image["entry"],
+            **({"lines": lines} if lines is not None else {}),
             "image": {
                 "entry": image["entry"],
                 "segments": [
