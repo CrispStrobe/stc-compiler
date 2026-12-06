@@ -1653,11 +1653,15 @@ def build_z80_cpm(req: CompileReq) -> dict:
         with open(os.path.join(work, "main.c"), "w", encoding="utf-8") as source:
             source.write(req.code)
         log = ""
+        # With `lines`, sdcc --debug writes its line records into the
+        # assembly, the assembler keeps them (-y) and the link resolves them
+        # to absolute addresses in main.cdb; the image is unchanged.
+        debug = ["--debug"] if req.lines else []
         commands = [
-            ["sdcc", "-mz80", "--std-c99", "-S", "main.c"],
-            ["sdasz80", "-og", "main.rel", "main.asm"],
+            ["sdcc", "-mz80", "--std-c99", *debug, "-S", "main.c"],
+            ["sdasz80", "-ogy" if req.lines else "-og", "main.rel", "main.asm"],
             ["sdasz80", "-o", "crt0.rel", "crt0.s"],
-            ["sdcc", "-mz80", "--no-std-crt0", "--code-loc", "0x0100",
+            ["sdcc", "-mz80", *debug, "--no-std-crt0", "--code-loc", "0x0100",
              "--data-loc", "0", "crt0.rel", "main.rel", "-o", "main.ihx"],
         ]
         try:
@@ -1668,7 +1672,7 @@ def build_z80_cpm(req: CompileReq) -> dict:
                 if result.returncode:
                     return {"success": False, "stage": "compile", "log": log,
                             "error": log.strip() or "SDCC could not compile the CP/M program"}
-                if command[0] == "sdcc" and command[-1] == "main.c":
+                if command[0] == "sdcc" and "-S" in command:
                     with open(os.path.join(work, "main.asm"), encoding="utf-8") as assembly:
                         if re.search(r"(?i)(?<![\w.])\.(?:include|incbin|define|macro|irp|irpc|rept)\b", assembly.read()):
                             return {"success": False, "error": "CP/M inline assembly cannot read files or expand assembler macros"}
@@ -1684,11 +1688,15 @@ def build_z80_cpm(req: CompileReq) -> dict:
             if packed.returncode or not image:
                 return {"success": False, "error": "SDCC did not produce a valid CP/M image",
                         "log": packed.stderr.decode("utf-8", errors="replace")}
+            lines = _sdcc_cdb_lines(os.path.join(work, "main.cdb")) if req.lines else None
         except (OSError, subprocess.TimeoutExpired):
             return {"success": False, "error": "CP/M compiler tools are unavailable or timed out"}
-        return {"success": True, "base64": base64.b64encode(image).decode("ascii"),
-                "filename": "main.com", "bytes": len(image), "origin": 0x0100,
-                "toolchain": "sdcc-z80-cpm", "log": log}
+        result = {"success": True, "base64": base64.b64encode(image).decode("ascii"),
+                  "filename": "main.com", "bytes": len(image), "origin": 0x0100,
+                  "toolchain": "sdcc-z80-cpm", "log": log}
+        if lines:
+            result["lines"] = lines
+        return result
 
 
 def _fosc_from_source(code: str) -> int | None:

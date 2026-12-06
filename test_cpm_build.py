@@ -44,3 +44,31 @@ def test_cpm_rejects_custom_options_and_inline_file_directive():
     """)
     assert not result["success"]
     assert "inline assembly cannot read files" in result["error"]
+
+
+def test_cpm_lines_return_cdb_rows_and_keep_the_image():
+    code = """
+        int total;
+        int square(int x) {
+            return x * x;
+        }
+        void main(void) {
+            int i;
+            for (i = 1; i <= 3; i++) {
+                total += square(i);
+            }
+        }
+    """
+    plain = compile_cpm(code)
+    lined = compile_cpm(code, lines=True)
+    assert plain["success"] and lined["success"], lined
+    assert "lines" not in plain
+    assert lined["base64"] == plain["base64"]
+    assert (lined["lines"]["file"], lined["lines"]["format"]) == ("main.c", "sdcc-cdb")
+    rows = lined["lines"]["cdb"].splitlines()
+    starts = {row.split("$")[2]: int(row.rsplit(":", 1)[1], 16) for row in rows if row.startswith("L:C$main.c$")}
+    assert set(starts) >= {"4", "8", "9"}
+    # Absolute addresses inside the transient program area.
+    assert all(0x100 <= address < 0x100 + lined["bytes"] for address in starts.values())
+    assert any(row.startswith("L:G$square$") for row in rows)
+    assert any(row.startswith("L:XG$main$") for row in rows)
