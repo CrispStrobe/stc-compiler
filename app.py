@@ -777,9 +777,10 @@ class CompileReq(BaseModel):
     # `symbols` work there too (ack -Gline -NL; the symbol table's locations
     # are in xram, where ACK keeps C globals).
     toolchain: str = "sdcc"
-    # riscv32-gcc only: also return the image's DWARF line table, for source
-    # debugging. The build adds -g, which adds debug sections and changes no
-    # loaded byte; the response then carries
+    # riscv32-gcc and the ARM targets (rp2040, stm32f030): also return the
+    # image's DWARF line table, for source debugging. The build adds -g
+    # (-gdwarf-2 on ARM), which adds debug sections and changes no loaded
+    # byte; the response then carries
     #   "lines": {"file": "main.c", "decodedLine": "<objdump --dwarf=decodedline>"}
     # and the client (Brickwright's Code) reads its breakpoint and step sites
     # from that table: for main.c, or for the file the C's #line directives
@@ -1084,7 +1085,7 @@ def build_arm(req: CompileReq, spec: dict, generated_c: str | None,
            "-Wno-implicit-fallthrough",
            f"-T{ld_script}",
            ]
-    if req.symbols or req.disassemble:
+    if req.symbols or req.disassemble or req.lines:
         # Same DWARF-2 trap as AVR: gcc 8's default DWARF-4 produces line
         # records the bundled binutils 2.35 objdump decodes to nothing.
         cmd.append("-gdwarf-2")
@@ -1217,8 +1218,23 @@ def build_arm(req: CompileReq, spec: dict, generated_c: str | None,
             if not listing:
                 listing = f"(disassembly failed: {listing_artifact.get('error', 'unknown')})"
 
+        lines = None
+        if req.lines:
+            # The raw line table, as for riscv32-gcc: Brickwright's Code reads
+            # its breakpoint and step sites from it. Never fatal.
+            try:
+                decoded = subprocess.run([objdump, "--dwarf=decodedline", elf], capture_output=True,
+                                         text=True, timeout=15, env=env)
+                if decoded.returncode == 0 and len(decoded.stdout) <= RISCV_LINE_TABLE_LIMIT:
+                    lines = {"file": "main.c", "decodedLine": decoded.stdout.replace(work + os.sep, "")}
+                else:
+                    log += f"\n(no line table: objdump exited {decoded.returncode})"
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                log += f"\n(no line table: {exc})"
+
         return {
             "success": True,
+            **({"lines": lines} if lines is not None else {}),
             "c": generated_c,
             "translated": None,
             "unresolved": None,

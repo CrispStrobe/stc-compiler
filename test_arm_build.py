@@ -118,6 +118,19 @@ class TestArmBuild(unittest.TestCase):
         result = build_arm(req, ARM_TARGETS["rp2040"], None)
         self.assertTrue(result["success"], result.get("error"))
 
+    def test_lines_returns_the_line_table_and_keeps_the_image(self):
+        # Code's Pico source debugging: -gdwarf-2 adds sections only, so the
+        # SRAM image is byte-identical and the line table describes it.
+        plain = build_arm(CompileReq(code=BLINK_C, target="rp2040"), ARM_TARGETS["rp2040"], None)
+        lined = build_arm(CompileReq(code=BLINK_C, target="rp2040", lines=True), ARM_TARGETS["rp2040"], None)
+        self.assertTrue(plain["success"] and lined["success"], lined.get("error"))
+        self.assertNotIn("lines", plain)
+        self.assertEqual(lined["base64"], plain["base64"], "-gdwarf-2 changes no loaded byte")
+        self.assertEqual(lined["lines"]["file"], "main.c")
+        rows = [row.split() for row in lined["lines"]["decodedLine"].splitlines()]
+        main_lines = {int(row[1]) for row in rows if len(row) >= 3 and row[0] == "main.c" and row[1].isdigit()}
+        self.assertTrue(main_lines, "main.c has line rows")
+
     def test_binary_nonempty(self):
         req = CompileReq(code=BLINK_C, target="rp2040")
         result = build_arm(req, ARM_TARGETS["rp2040"], None)
