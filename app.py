@@ -777,14 +777,18 @@ class CompileReq(BaseModel):
     # `symbols` work there too (ack -Gline -NL; the symbol table's locations
     # are in xram, where ACK keeps C globals).
     toolchain: str = "sdcc"
-    # riscv32-gcc and the ARM targets (rp2040, stm32f030): also return the
+    # riscv32-gcc, the ARM targets (rp2040, stm32f030) and z80: also return the
     # image's DWARF line table, for source debugging. The build adds -g
     # (-gdwarf-2 on ARM), which adds debug sections and changes no loaded
     # byte; the response then carries
     #   "lines": {"file": "main.c", "decodedLine": "<objdump --dwarf=decodedline>"}
     # and the client (Brickwright's Code) reads its breakpoint and step sites
     # from that table: for main.c, or for the file the C's #line directives
-    # name (CrispBASIC's editor.bas). Other targets ignore it.
+    # name (CrispBASIC's editor.bas). On z80, sdcc --debug writes a .cdb whose
+    # C line and function rows come back as
+    #   "lines": {"file": "main.c", "format": "sdcc-cdb", "cdb": "<L:C / F: / L:G / L:XG rows>"}
+    # (sdcc honours #line, so those rows already name editor.bas). Other
+    # targets ignore it.
     lines: bool = False
 
 
@@ -1468,6 +1472,23 @@ def _parse_sdcc_errors(text: str, src_basename: str) -> list[dict]:
     return errors
 
 
+_CDB_LINE_ROWS = re.compile(r"^(?:L:C\$|F:|L:G\$|L:XG\$)")
+
+
+def _sdcc_cdb_lines(path: str) -> dict | None:
+    """The rows of sdcc's .cdb that place C lines: `L:C$file$line$...:addr`
+    plus the function records (F:, L:G$ entry, L:XG$ end). None when sdcc
+    wrote no .cdb; the image still runs, without source stops."""
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        rows = [row for row in handle.read().splitlines() if _CDB_LINE_ROWS.match(row)]
+    text = "\n".join(rows) + "\n"
+    if len(text) > RISCV_LINE_TABLE_LIMIT:
+        return None
+    return {"file": "main.c", "format": "sdcc-cdb", "cdb": text}
+
+
 def build_z80(req: CompileReq, spec: dict, generated_c: str | None,
               stem: str = "main") -> dict:
     """Compile C for the Z80 bench with `sdcc -mz80` and return the ROM.
@@ -1526,6 +1547,9 @@ def build_z80(req: CompileReq, spec: dict, generated_c: str | None,
                     "error": f"options must be flags, or plain values following "
                              f"a flag; rejected {opt!r}"}
         cmd.append(opt)
+    if req.lines:
+        # --debug only adds the .cdb/.adb side files; the image is unchanged.
+        cmd.append("--debug")
     cmd += ["-o", os.path.join(work, "main.ihx"), src]
 
     env = dict(os.environ, PATH=sdcc_dir + os.pathsep + os.environ.get("PATH", ""))
@@ -1610,6 +1634,7 @@ def build_z80(req: CompileReq, spec: dict, generated_c: str | None,
             "toolchain": "sdcc-z80",
             "mcu": spec["mcu"],
             **({"stages": stages_payload} if stages_payload else {}),
+            **({"lines": _sdcc_cdb_lines(os.path.join(work, "main.cdb"))} if req.lines else {}),
         }
     finally:
         shutil.rmtree(work, ignore_errors=True)
